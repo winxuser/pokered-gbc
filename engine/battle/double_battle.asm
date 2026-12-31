@@ -26,6 +26,7 @@ IF CUSTOM_PARTY_ICONS
 	ld de, wDoubleBattlers
 	ld bc, DOUBLE_MON_SIZE * DOUBLE_BATTLER_COUNT
 	call CopyData
+	call DoubleBattleInitPP
 	call DoubleBattleLoadIcons
 .round
 	call DoubleBattleGetResult
@@ -39,7 +40,17 @@ IF CUSTOM_PARTY_ICONS
 	call DoubleBattleIsAlive
 	jr z, .nextPlayer
 	call DoubleBattleChooseMove
-	jp c, .exit
+	jr nc, .nextPlayer
+	; B on the second battler returns to the first choice if still alive.
+	ld a, [wDoubleActor]
+	and a
+	jp z, .exit
+	xor a
+	call DoubleBattleIsAlive
+	jp z, .exit
+	xor a
+	ld [wDoubleActor], a
+	jr .choose
 .nextPlayer
 	ld hl, wDoubleActor
 	inc [hl]
@@ -47,6 +58,8 @@ IF CUSTOM_PARTY_ICONS
 	cp DOUBLE_SIDE_SIZE
 	jr c, .choose
 	call DoubleBattleChooseEnemyMoves
+	ld hl, wDoubleRound
+	inc [hl]
 	call DoubleBattleResetActions
 .resolve
 	call DoubleBattleFindNextActor
@@ -78,14 +91,133 @@ ELSE
 ENDC
 
 IF CUSTOM_PARTY_ICONS
-; Fixed test fixture, not the saved player party. HP and Speed are 16-bit.
-; Dex, HP, max HP, Speed, move, target, acted.
-DoubleBattleTestParty:
-	db 25, 0, 90, 0, 90, 0, 90, 0, 2, 0 ; Pikachu
-	db 1, 0, 100, 0, 100, 0, 45, 0, 3, 0 ; Bulbasaur
-	db 4, 0, 95, 0, 95, 0, 65, 0, 0, 0 ; Charmander
-	db 7, 0, 110, 0, 110, 0, 43, 0, 1, 0 ; Squirtle
-ASSERT @ - DoubleBattleTestParty == DOUBLE_MON_SIZE * DOUBLE_BATTLER_COUNT
+INCLUDE "engine/battle/double_battle_data.asm"
+
+; Copy PP from the existing ROM move table into each test mon's own slots.
+DoubleBattleInitPP:
+	xor a
+	ld [wDoubleInitSlot], a
+.mon
+	xor a
+	ld [wDoubleInitMove], a
+.move
+	ld a, [wDoubleInitSlot]
+	call DoubleBattleGetMon
+	ld de, DOUBLE_MON_MOVES
+	add hl, de
+	ld a, [wDoubleInitMove]
+	ld e, a
+	ld d, 0
+	add hl, de
+	ld a, [hl]
+	call DoubleBattleReadMove
+	ld a, [wDoubleInitSlot]
+	call DoubleBattleGetMon
+	ld de, DOUBLE_MON_PP
+	add hl, de
+	ld a, [wDoubleInitMove]
+	ld e, a
+	ld d, 0
+	add hl, de
+	ld a, [wDoubleMoveData + 5]
+	ld [hl], a
+	ld hl, wDoubleInitMove
+	inc [hl]
+	ld a, [hl]
+	cp DOUBLE_MOVE_COUNT
+	jr c, .move
+	ld hl, wDoubleInitSlot
+	inc [hl]
+	ld a, [hl]
+	cp DOUBLE_BATTLER_COUNT
+	jr c, .mon
+	ret
+
+; A = descriptor index. Read the canonical move record from the ROM.
+DoubleBattleReadMove:
+	ld hl, DoubleBattleMoveIds
+	ld e, a
+	ld d, 0
+	add hl, de
+	ld a, [hl]
+	dec a
+	ld hl, Moves
+	ld bc, 6
+	call AddNTimes
+	ld de, wDoubleMoveData
+	ld bc, 6
+	ld a, BANK(Moves)
+	jp FarCopyData
+
+; A = move slot, wDoubleActor = battler. Returns HL at current PP.
+DoubleBattleGetPP:
+	push af
+	ld a, [wDoubleActor]
+	call DoubleBattleGetMon
+	ld de, DOUBLE_MON_PP
+	add hl, de
+	pop af
+	ld e, a
+	ld d, 0
+	add hl, de
+	ret
+
+; A = move slot, returns descriptor index.
+DoubleBattleGetSelectedMove:
+	push af
+	ld a, [wDoubleActor]
+	call DoubleBattleGetMon
+	ld de, DOUBLE_MON_MOVES
+	add hl, de
+	pop af
+	ld e, a
+	ld d, 0
+	add hl, de
+	ld a, [hl]
+	ret
+
+; A = slot. Record selected move and intended target. $ff = no PP, Struggle.
+DoubleBattleStoreChoice:
+	ld [wDoubleChoice], a
+	cp DOUBLE_NO_BATTLER
+	ld a, DOUBLE_MOVE_STRUGGLE
+	jr z, .store
+	ld a, [wDoubleChoice]
+	call DoubleBattleGetSelectedMove
+.store
+	push af
+	ld a, [wDoubleActor]
+	call DoubleBattleGetMon
+	ld de, DOUBLE_MON_MOVE_SLOT
+	add hl, de
+	ld a, [wDoubleChoice]
+	ld [hl], a
+	ld a, [wDoubleActor]
+	call DoubleBattleGetMon
+	ld de, DOUBLE_MON_MOVE
+	add hl, de
+	pop af
+	ld [hli], a
+	ld a, [wDoubleTarget]
+	ld [hl], a
+	ret
+
+; A = first usable slot, or $ff when all four PP pools are depleted.
+DoubleBattleFirstUsableMove:
+	xor a
+.loop
+	push af
+	call DoubleBattleGetPP
+	ld a, [hl]
+	and a
+	pop bc
+	ld a, b
+	ret nz
+	inc a
+	cp DOUBLE_MOVE_COUNT
+	jr c, .loop
+	ld a, DOUBLE_NO_BATTLER
+	ret
 
 ; A = valid battler slot, HL = record. Clobbers A/BC.
 DoubleBattleGetMon:
@@ -145,20 +277,32 @@ DoubleBattleResetActions:
 	jr nz, .loop
 	ret
 
-; Test AI: the faster foe uses Quick Attack; the other uses a spread move.
-; Targets alternate by slot, and the resolver retargets if a foe faints.
+; Deterministic rotating test AI: exercise all four individual move slots.
 DoubleBattleChooseEnemyMoves:
-	ld hl, wDoubleBattlers + 2 * DOUBLE_MON_SIZE + DOUBLE_MON_MOVE
-	ld a, DOUBLE_MOVE_QUICK_ATTACK
-	ld [hli], a
+	ld a, 2
+	ld [wDoubleActor], a
 	xor a
-	ld [hl], a
-	ld hl, wDoubleBattlers + 3 * DOUBLE_MON_SIZE + DOUBLE_MON_MOVE
-	ld a, DOUBLE_MOVE_ROCK_SLIDE
-	ld [hli], a
+	ld [wDoubleTarget], a
+	call DoubleBattleChooseRotatingMove
+	call DoubleBattleStoreChoice
+	ld a, 3
+	ld [wDoubleActor], a
 	ld a, 1
-	ld [hl], a
-	ret
+	ld [wDoubleTarget], a
+	call DoubleBattleChooseRotatingMove
+	jp DoubleBattleStoreChoice
+
+DoubleBattleChooseRotatingMove:
+	ld a, [wDoubleRound]
+	and DOUBLE_MOVE_COUNT - 1
+	push af
+	call DoubleBattleGetPP
+	ld a, [hl]
+	and a
+	pop bc
+	ld a, b
+	ret nz
+	jp DoubleBattleFirstUsableMove
 
 ; Select next living, unacted battler by move priority, then 16-bit Speed.
 ; A lower slot wins an exact tie for reproducible debug tests.
@@ -228,11 +372,8 @@ DoubleBattleFindNextActor:
 	ret
 
 DoubleBattleMovePriorities:
-	db 0, 1, 0, 0
-; Temporary fixed test damage. The final engine must replace these with
-; the actual move data, damage calculation, type chart, accuracy and PP.
-DoubleBattleMoveDamage:
-	db 24, 16, 28, 36
+	db 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+ASSERT @ - DoubleBattleMovePriorities == DOUBLE_MOVE_DATA_COUNT
 
 DoubleBattleResolveMove:
 	ld a, [wDoubleActor]
@@ -244,16 +385,38 @@ DoubleBattleResolveMove:
 	ld a, [hli]
 	ld [wDoubleTarget], a
 	ld [hl], 1 ; acted, even if target has already fainted
-	ld a, [wDoubleMove]
-	ld e, a
-	ld d, 0
-	ld hl, DoubleBattleMoveDamage
+	; Spend PP only when the chosen battler actually gets its turn.
+	ld a, [wDoubleActor]
+	call DoubleBattleGetMon
+	ld de, DOUBLE_MON_MOVE_SLOT
 	add hl, de
 	ld a, [hl]
-	ld [wDoubleDamage], a
+	cp DOUBLE_NO_BATTLER
+	jr z, .readMove
+	call DoubleBattleGetPP
+	ld a, [hl]
+	and a
+	jr z, .noPP
+	dec [hl]
+	jr .readMove
+.noPP
+	ld a, DOUBLE_MOVE_STRUGGLE
+	ld [wDoubleMove], a
+.readMove
+	ld a, [wDoubleMove]
+	call DoubleBattleReadMove
+	ld a, [wDoubleMoveData + 2]
+	ld [wDoublePower], a
+	ld a, [wDoubleMoveData + 3]
+	ld [wDoubleMoveType], a
+	xor a
+	ld [wDoubleHitCount], a
+	ld [wDoubleMissCount], a
 	ld a, [wDoubleMove]
 	cp DOUBLE_MOVE_ROCK_SLIDE
-	jr nc, .spread
+	jr z, .spread
+	cp DOUBLE_MOVE_EARTHQUAKE
+	jr z, .spread
 	; Single target must be an opponent. If fainted, try its partner.
 	ld a, [wDoubleActor]
 	xor DOUBLE_SIDE_SIZE
@@ -290,18 +453,6 @@ DoubleBattleResolveMove:
 	ld a, [wDoubleHitCount]
 	and a
 	ret z
-	cp 2
-	jr c, .fullDamage
-	; Gen IV-like 75% spread damage when multiple targets are present.
-	ld a, [wDoubleDamage]
-	ld b, a
-	srl a
-	srl a
-	ld c, a
-	ld a, b
-	sub c
-	ld [wDoubleDamage], a
-.fullDamage
 	xor a
 	ld [wDoubleScan], a
 .hitLoop
@@ -338,6 +489,25 @@ DoubleBattleTargetEligible:
 
 ; HP subtraction is saturating and uses big-endian words as in party data.
 DoubleBattleApplyDamage:
+	; Accuracy is rolled separately for every living target. Swift and
+	; Struggle bypass the accuracy roll; 100% moves never miss here.
+	ld a, [wDoubleMove]
+	cp DOUBLE_MOVE_SWIFT
+	jr z, .hit
+	cp DOUBLE_MOVE_STRUGGLE
+	jr z, .hit
+	ld a, [wDoubleMoveData + 4]
+	cp $ff
+	jr z, .hit
+	call Random
+	ld hl, wDoubleMoveData + 4
+	cp [hl]
+	jr c, .hit
+	ld hl, wDoubleMissCount
+	inc [hl]
+	ret
+.hit
+	call DoubleBattleCalculateDamage
 	ld a, [wDoubleScan]
 	call DoubleBattleGetMon
 	ld de, DOUBLE_MON_HP + 1
@@ -356,6 +526,7 @@ DoubleBattleApplyDamage:
 	ld [hl], a
 	ret
 
+INCLUDE "engine/battle/double_battle_damage.asm"
 INCLUDE "engine/battle/double_battle_ui.asm"
 ENDC
 ENDC

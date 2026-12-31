@@ -16,6 +16,19 @@ wDoubleHitCount:: db
 wDoubleRenderSlot:: db
 wDoubleFrameCounter:: db
 wDoubleResult:: db
+wDoubleMoveData:: ds 6
+wDoubleInitSlot:: db
+wDoubleInitMove:: db
+wDoubleAttackStat:: db
+wDoubleDefenseStat:: db
+wDoublePower:: db
+wDoubleMoveType:: db
+wDoubleMenuSlot:: db
+wDoubleTypeEntry:: ds 3
+wDoubleDefendingType:: db
+wDoubleSecondType:: db
+wDoubleMissCount:: db
+wDoubleRound:: db
 wDoubleBattleStateEnd::
 ASSERT wDoubleBattleStateEnd - wDoubleBattleState <= 180
 

@@ -188,7 +188,7 @@ DoubleBattleClearPanel:
 	jp ClearScreenArea
 
 DoubleBattleChooseMove:
-	xor a
+	call DoubleBattleFirstUsableMove
 	ld [wDoubleChoice], a
 .draw
 	call DoubleBattleClearPanel
@@ -199,26 +199,65 @@ DoubleBattleChooseMove:
 	call DoubleBattleGetName
 	hlcoord 10, 11
 	call PlaceString
+	ld a, [wDoubleChoice]
+	cp DOUBLE_NO_BATTLER
+	jr nz, .moves
+	hlcoord 0, 12
+	ld de, .struggle
+	call PlaceString
+	jr .controlsLine
+.moves
+	xor a
+	ld [wDoubleMenuSlot], a
+.drawMove
+	ld a, [wDoubleMenuSlot]
+	call DoubleBattleGetSelectedMove
+	call DoubleBattleGetMoveName
+	push de
 	hlcoord 2, 12
-	ld de, DoubleBattleTackle
+	ld a, [wDoubleMenuSlot]
+	ld bc, SCREEN_WIDTH
+	call AddNTimes
+	pop de
 	call PlaceString
-	hlcoord 2, 13
-	ld de, DoubleBattleQuickAttack
-	call PlaceString
-	hlcoord 2, 14
-	ld de, DoubleBattleRockSlide
-	call PlaceString
-	hlcoord 2, 15
-	ld de, DoubleBattleEarthquake
-	call PlaceString
-	hlcoord 0, 17
-	ld de, .controls
-	call PlaceString
+	ld a, [wDoubleMenuSlot]
+	call DoubleBattleGetPP
+	push hl
+	hlcoord 15, 12
+	ld a, [wDoubleMenuSlot]
+	ld bc, SCREEN_WIDTH
+	call AddNTimes
+	ld a, 'P'
+	ld [hli], a
+	ld [hli], a
+	pop de
+	lb bc, 1, 2
+	call PrintNumber
+	ld hl, wDoubleMenuSlot
+	inc [hl]
+	ld a, [hl]
+	cp DOUBLE_MOVE_COUNT
+	jr c, .drawMove
 	hlcoord 0, 12
 	ld a, [wDoubleChoice]
 	ld bc, SCREEN_WIDTH
 	call AddNTimes
 	ld [hl], '▶'
+.controlsLine
+	hlcoord 0, 17
+	ld de, .controls
+	ld a, [wDoubleActor]
+	and a
+	jr z, .printControls
+	push hl
+	xor a
+	call DoubleBattleIsAlive
+	pop hl
+	ld de, .controls
+	jr z, .printControls
+	ld de, .backControls
+.printControls
+	call PlaceString
 .input
 	call DoubleBattleWaitInput
 	bit B_PAD_B, a
@@ -230,33 +269,42 @@ DoubleBattleChooseMove:
 	bit B_PAD_A, a
 	jr z, .input
 	ld a, [wDoubleChoice]
+	cp DOUBLE_NO_BATTLER
+	jr z, .target
+	call DoubleBattleGetPP
+	ld a, [hl]
+	and a
+	jr z, .input
+	ld a, [wDoubleChoice]
+	call DoubleBattleGetSelectedMove
 	cp DOUBLE_MOVE_ROCK_SLIDE
-	jr nc, .spread
+	jr z, .spread
+	cp DOUBLE_MOVE_EARTHQUAKE
+	jr z, .spread
+.target
 	call DoubleBattleChooseTarget
-	jr c, .draw ; B returns to move selection
+	jp c, .draw
 	jr .store
 .spread
 	ld a, DOUBLE_NO_BATTLER
 	ld [wDoubleTarget], a
 .store
-	ld a, [wDoubleActor]
-	call DoubleBattleGetMon
-	ld de, DOUBLE_MON_MOVE
-	add hl, de
 	ld a, [wDoubleChoice]
-	ld [hli], a
-	ld a, [wDoubleTarget]
-	ld [hl], a
+	call DoubleBattleStoreChoice
 	and a
 	ret
 .up
 	ld a, [wDoubleChoice]
+	cp DOUBLE_NO_BATTLER
+	jr z, .input
 	dec a
 	and DOUBLE_MOVE_COUNT - 1
 	ld [wDoubleChoice], a
 	jp .draw
 .down
 	ld a, [wDoubleChoice]
+	cp DOUBLE_NO_BATTLER
+	jr z, .input
 	inc a
 	and DOUBLE_MOVE_COUNT - 1
 	ld [wDoubleChoice], a
@@ -266,8 +314,12 @@ DoubleBattleChooseMove:
 	ret
 .prompt
 	db "MOVE FOR:@"
+.struggle
+	db "▶ STRUGGLE@"
 .controls
 	db "A:SELECT  B:QUIT@"
+.backControls
+	db "A:SELECT  B:BACK@"
 
 DoubleBattleChooseTarget:
 	ld a, 2
@@ -328,10 +380,19 @@ DoubleBattleShowAction:
 	call DoubleBattleGetMoveName
 	hlcoord 5, 13
 	call PlaceString
+	ld a, [wDoubleMissCount]
+	and a
+	jr z, .continue
+	hlcoord 0, 15
+	ld de, .miss
+	call PlaceString
+.continue
 	hlcoord 0, 17
 	ld de, .controls
 	call PlaceString
 	jp DoubleBattleWaitContinue
+.miss
+	db "A TARGET WAS MISSED!@"
 .used
 	db "USED@"
 .controls
@@ -400,6 +461,18 @@ DoubleBattleSquirtle: db "SQUIRTLE@"
 DoubleBattleMovePointers:
 	dw DoubleBattleTackle, DoubleBattleQuickAttack
 	dw DoubleBattleRockSlide, DoubleBattleEarthquake
+	dw .thunderbolt, .vineWhip, .ember, .waterGun
+	dw .swift, .bodySlam, .razorLeaf, .bubblebeam, .scratch, .struggle
+.thunderbolt: db "THUNDERBOLT@"
+.vineWhip: db "VINE WHIP@"
+.ember: db "EMBER@"
+.waterGun: db "WATER GUN@"
+.swift: db "SWIFT@"
+.bodySlam: db "BODY SLAM@"
+.razorLeaf: db "RAZOR LEAF@"
+.bubblebeam: db "BUBBLEBEAM@"
+.scratch: db "SCRATCH@"
+.struggle: db "STRUGGLE@"
 DoubleBattleTackle: db "TACKLE@"
 DoubleBattleQuickAttack: db "QUICK ATTACK@"
 DoubleBattleRockSlide: db "ROCK SLIDE@"

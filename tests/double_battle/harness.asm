@@ -7,6 +7,31 @@ ELSE
 DEF CUSTOM_PARTY_ICONS EQU 1
 ENDC
 INCLUDE "constants/double_battle_constants.asm"
+DEF NORMAL EQU 0
+DEF FIRE EQU 20
+DEF WATER EQU 21
+DEF GRASS EQU 22
+DEF ELECTRIC EQU 23
+DEF POISON EQU 3
+DEF GROUND EQU 4
+DEF ROCK EQU 5
+DEF SPECIAL EQU 20
+DEF NOT_VERY_EFFECTIVE EQU 5
+DEF SUPER_EFFECTIVE EQU 20
+DEF TACKLE EQU 33
+DEF QUICK_ATTACK EQU 98
+DEF ROCK_SLIDE EQU 157
+DEF EARTHQUAKE EQU 89
+DEF THUNDERBOLT EQU 85
+DEF VINE_WHIP EQU 22
+DEF EMBER EQU 52
+DEF WATER_GUN EQU 55
+DEF SWIFT EQU 129
+DEF BODY_SLAM EQU 34
+DEF RAZOR_LEAF EQU 75
+DEF BUBBLEBEAM EQU 61
+DEF SCRATCH EQU 10
+DEF STRUGGLE EQU 165
 DEF hAutoBGTransferEnabled EQU $ff80
 DEF hPartyMonIndex EQU $ff81
 DEF hJoyPressed EQU $ff82
@@ -55,6 +80,9 @@ AddNTimes:
  dec a
  jr nz,.loop
  ret
+Random:
+ ld a, [$c480]
+ ret
 ClearSprites: ret
 ClearScreen: ret
 LoadFontTilePatterns: ret
@@ -63,7 +91,16 @@ ClearSpritePaletteMap: ret
 Bankswitch: ret
 GBPalNormal: ret
 FillMemory: ret
-CopyData: ret
+FarCopyData:
+CopyData:
+ ld a, [hli]
+ ld [de], a
+ inc de
+ dec bc
+ ld a, b
+ or c
+ jr nz, CopyData
+ ret
 DisableLCD: ret
 EnableLCD: ret
 DelayFrame: ret
@@ -73,4 +110,116 @@ PrintNumber: ret
 ClearScreenArea: ret
 SECTION "Test icon loader", ROMX, BANK[$2f]
 LoadCustomPartyIcon: ret
+Moves:
+	ds 9 * 6, 0
+	db 10, 0, 40, 0, 255, 35
+	ds 11 * 6, 0
+	db 22, 0, 35, 22, 255, 10
+	ds 10 * 6, 0
+	db 33, 0, 35, 0, 242, 35
+	db 34, 0, 85, 0, 255, 15
+	ds 17 * 6, 0
+	db 52, 0, 40, 20, 255, 25
+	ds 2 * 6, 0
+	db 55, 0, 40, 21, 255, 25
+	ds 5 * 6, 0
+	db 61, 0, 65, 21, 255, 20
+	ds 13 * 6, 0
+	db 75, 0, 55, 22, 242, 25
+	ds 9 * 6, 0
+	db 85, 0, 95, 23, 255, 15
+	ds 3 * 6, 0
+	db 89, 0, 100, 4, 255, 10
+	ds 8 * 6, 0
+	db 98, 0, 40, 0, 255, 30
+	ds 30 * 6, 0
+	db 129, 0, 60, 0, 255, 20
+	ds 27 * 6, 0
+	db 157, 0, 75, 5, 229, 10
+	ds 7 * 6, 0
+	db 165, 0, 50, 0, 255, 10
+TypeEffects:
+	db 21, 20, 20
+	db 20, 22, 20
+	db 20, 25, 20
+	db 22, 21, 20
+	db 23, 21, 20
+	db 21, 5, 20
+	db 4, 2, 0
+	db 21, 21, 5
+	db 20, 20, 5
+	db 23, 23, 5
+	db 25, 25, 5
+	db 22, 22, 5
+	db 24, 24, 5
+	db 20, 21, 5
+	db 22, 20, 5
+	db 21, 22, 5
+	db 23, 22, 5
+	db 0, 5, 5
+	db 0, 8, 0
+	db 8, 8, 20
+	db 20, 7, 20
+	db 20, 5, 5
+	db 21, 4, 20
+	db 23, 4, 0
+	db 23, 2, 20
+	db 22, 4, 20
+	db 22, 7, 5
+	db 22, 3, 5
+	db 22, 5, 20
+	db 22, 2, 5
+	db 25, 21, 5
+	db 25, 22, 20
+	db 25, 4, 20
+	db 25, 2, 20
+	db 1, 0, 20
+	db 1, 3, 5
+	db 1, 2, 5
+	db 1, 24, 5
+	db 1, 7, 5
+	db 1, 5, 20
+	db 1, 25, 20
+	db 1, 8, 0
+	db 3, 22, 20
+	db 3, 3, 5
+	db 3, 4, 5
+	db 3, 7, 20
+	db 3, 5, 5
+	db 3, 8, 5
+	db 4, 20, 20
+	db 4, 23, 20
+	db 4, 22, 5
+	db 4, 7, 5
+	db 4, 5, 20
+	db 4, 3, 20
+	db 2, 23, 5
+	db 2, 1, 20
+	db 2, 7, 20
+	db 2, 22, 20
+	db 2, 5, 5
+	db 24, 1, 20
+	db 24, 3, 20
+	db 7, 20, 5
+	db 7, 22, 20
+	db 7, 1, 5
+	db 7, 2, 5
+	db 7, 24, 20
+	db 7, 8, 5
+	db 7, 3, 20
+	db 5, 20, 20
+	db 5, 1, 5
+	db 5, 4, 5
+	db 5, 2, 20
+	db 5, 7, 20
+	db 5, 25, 20
+	db 8, 0, 0
+	db 8, 24, 0
+	db 20, 26, 5
+	db 21, 26, 5
+	db 23, 26, 5
+	db 22, 26, 5
+	db 25, 26, 20
+	db 26, 26, 20
+	db $ff
 INCLUDE "engine/battle/double_battle.asm"

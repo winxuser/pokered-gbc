@@ -75,6 +75,15 @@ class CPU:
    if o&8:self.r[7]=self.mem[hl]
    else:self.mem[hl]=self.r[7]
    self.setrr(2,hl+(1 if o<0x30 else -1));return
+  if o==0x12:self.mem[self.rr(1)]=self.r[7];return
+  if o&0xcf in (0xc5,0xc1):
+   i=(o>>4)&3
+   if o&0xcf==0xc5:self.push((self.r[7]<<8)|self.f if i==3 else self.rr(i))
+   else:
+    v=self.pop()
+    if i==3:self.r[7]=v>>8;self.f=v&0xf0
+    else:self.setrr(i,v)
+   return
   if o==0xea:self.mem[self.word()]=self.r[7];return
   if o==0xfa:self.r[7]=self.mem[self.word()];return
   if o in (0xc6,0xce,0xd6,0xde,0xe6,0xee,0xf6,0xfe):self.alu((o>>3)&7,self.fetch());return
@@ -106,18 +115,37 @@ class CPU:
    self.step()
   raise RuntimeError('timeout '+name)
  def set(self,name,value):self.mem[symbols[name]]=value
- def setmon(self,i,hp,speed,move,target,acted=0):
-  p=symbols['wDoubleBattlers']+i*10
-  self.mem[p:p+10]=bytes([i+1,hp>>8,hp&255,hp>>8,hp&255,speed>>8,speed&255,move,target,acted])
+ def setmon(self,i,hp,speed,move,target,acted=0,atk=50,defense=40,special=45,types=(0,0),pp=30):
+  p=symbols['wDoubleBattlers']+i*24
+  self.mem[p:p+24]=bytes([i+1,hp>>8,hp&255,hp>>8,hp&255,speed>>8,speed&255,move,target,acted,atk,defense,special,*types,move,0,1,2,pp,30,30,30,0])
  def hp(self,i):
-  p=symbols['wDoubleBattlers']+i*10+1
+  p=symbols['wDoubleBattlers']+i*24+1
   return int.from_bytes(self.mem[p:p+2],'big')
+ def pp(self,i):
+  return self.mem[symbols['wDoubleBattlers']+i*24+19]
 
-# Compare actual linked SM83 instructions against an independent reference.
+# Independent integer damage reference; exercise canonical move descriptor mapping.
+powers=[35,40,75,100,95,35,40,40,60,85,55,65,40,50]
+types=[0,0,5,4,23,22,20,21,0,0,22,21,0,0]
+# Test matrix includes normal, elemental types and immunities.
+effect={(4,23):20,(4,2):0,(4,22):5,(4,3):20,(4,20):20,
+        (5,20):20,(5,2):20,(0,8):0,(0,5):5,(23,4):0,
+        (23,21):20,(23,22):5,(23,23):5,(23,2):20,
+        (22,21):20,(22,20):5,(22,22):5,(22,3):5,(22,2):5,(22,4):20,(22,5):20,
+        (20,22):20,(20,21):5,(20,20):5,(20,5):5,
+        (21,20):20,(21,22):5,(21,21):5,(21,4):20,(21,5):20}
+# Compare against the fixture chart for types not in the explicit assertions.
+chart={}
+cpu=CPU()
+pos=symbols['TypeEffects']
+while cpu.mem[pos]!=255:
+ t,d,m=cpu.mem[pos:pos+3];chart[t,d]=m;pos+=3
+assert all(chart.get(k,10)==v for k,v in effect.items())
+
 random.seed(2027)
 for i in range(1000):
  cpu=CPU()
- mons=[(random.choice([0,1,8,20,100,255,300,999]),random.randrange(1,600),random.randrange(4),random.randrange(4),random.randrange(2)) for _ in range(4)]
+ mons=[(random.choice([0,1,8,20,100,255,300,999]),random.randrange(1,600),random.randrange(13),random.randrange(4),random.randrange(2),random.randrange(20,80),random.randrange(20,80),random.randrange(20,80),random.choice([(0,0),(23,23),(22,3),(20,20),(21,21),(4,5),(2,2),(8,8)])) for _ in range(4)]
  for j,m in enumerate(mons):cpu.setmon(j,*m)
  alive=[j for j,m in enumerate(mons) if m[0] and not m[4]]
  expected=max(alive,key=lambda j: (mons[j][2]==1,mons[j][1],-j)) if alive else 255
@@ -125,20 +153,72 @@ for i in range(1000):
  l=any(m[0] for m in mons[:2]);r=any(m[0] for m in mons[2:])
  assert cpu.run('DoubleBattleGetResult')==(0 if l and r else 1 if l else 2 if r else 3)
  if expected==255:continue
- actor=expected;hp=[m[0] for m in mons];move=mons[actor][2];target=mons[actor][3];damage=[24,16,28,36][move]
- if move<2:
+ actor=expected;hp=[m[0] for m in mons];move=mons[actor][2];target=mons[actor][3];typ=types[move]
+ if move not in (2,3):
   target=((actor^2)&2)|(target&1)
   if not hp[target]:target^=1
   targets=[target] if hp[target] else []
  else:
   targets=[j for j in range(4) if hp[j] and j!=actor and (move==3 or (j^actor)&2)]
-  if len(targets)>1:damage-=damage//4
- for j in targets:hp[j]=max(0,hp[j]-damage)
+ for j in targets:
+  attack=mons[actor][7 if typ>=20 else 5]
+  defense=mons[j][7 if typ>=20 else 6]
+  damage=min(255,14*powers[move]*attack//(defense*50)+2)
+  if typ in mons[actor][8]:damage=min(255,damage*3//2)
+  if len(targets)>1:damage=max(1,damage*3//4)
+  for d in dict.fromkeys(mons[j][8]):
+   mult=chart.get((typ,d),10)
+   damage=min(255,max(1,damage*mult//10)) if damage and mult else 0
+  hp[j]=max(0,hp[j]-damage)
  cpu.set('wDoubleActor',actor)
  cpu.run('DoubleBattleResolveMove')
  assert [cpu.hp(j) for j in range(4)]==hp,(i,mons,actor,hp,[cpu.hp(j) for j in range(4)])
- assert cpu.mem[symbols['wDoubleBattlers']+actor*10+9]==1
-print('PASS: 1,000 randomized linked-code cases for priority/speed, faint skipping, outcome, retargeting, spread and saturating HP')
+ assert cpu.mem[symbols['wDoubleBattlers']+actor*24+9]==1
+ assert cpu.pp(actor)==29 and all(cpu.pp(j)==30 for j in range(4) if j!=actor)
+print('PASS: 1,000 linked-code cases for priority, speed, stat damage, STAB, type effectiveness, spread, retargeting and PP')
+
+# Real initial PP, independent depletion, and automatic fallback when empty.
+cpu=CPU()
+p=symbols['wDoubleBattlers'];q=symbols['DoubleBattleTestParty']
+cpu.mem[p:p+96]=cpu.mem[q:q+96]
+cpu.run('DoubleBattleInitPP')
+assert list(cpu.mem[p+19:p+23])==[15,30,20,15]
+assert list(cpu.mem[p+24+19:p+24+23])==[10,25,15,35]
+cpu.set('wDoubleActor',0)
+cpu.mem[p+19:p+23]=bytes([0,0,2,0])
+assert cpu.run('DoubleBattleFirstUsableMove')==2
+cpu.mem[p+19:p+23]=bytes(4)
+assert cpu.run('DoubleBattleFirstUsableMove')==255
+cpu.set('wDoubleTarget',2)
+cpu.run('DoubleBattleStoreChoice',255)
+assert cpu.mem[p+7]==13 and cpu.mem[p+23]==255
+cpu.run('DoubleBattleResolveMove')
+assert list(cpu.mem[p+19:p+23])==[0]*4 and cpu.hp(2)<72
+print('PASS: independent starting PP, depleted-slot handling and Struggle fallback')
+# The opposing move choices rotate and preserve their independent targets.
+cpu=CPU()
+cpu.mem[p:p+96]=cpu.mem[q:q+96]
+cpu.run('DoubleBattleInitPP')
+for turn in range(4):
+ cpu.set('wDoubleRound',turn)
+ cpu.run('DoubleBattleChooseEnemyMoves')
+ assert cpu.mem[p+2*24+7]==[6,12,2,9][turn]
+ assert cpu.mem[p+3*24+7]==[7,3,11,9][turn]
+ assert cpu.mem[p+2*24+8]==0 and cpu.mem[p+3*24+8]==1
+print('PASS: distinct opposing movesets and rotating action choices')
+
+
+# Forced miss consumes PP, but not HP. A full-accuracy attack still hits.
+cpu=CPU()
+for i in range(4):cpu.setmon(i,100,100,0,2)
+cpu.set('wDoubleActor',0)
+cpu.mem[0xc480]=255
+cpu.run('DoubleBattleResolveMove')
+assert cpu.hp(2)==100 and cpu.pp(0)==29 and cpu.mem[symbols['wDoubleMissCount']]==1
+cpu.setmon(0,100,100,8,2)
+cpu.run('DoubleBattleResolveMove')
+assert cpu.hp(2)<100 and cpu.mem[symbols['wDoubleMissCount']]==0
+print('PASS: accuracy miss consumes PP, Swift bypasses accuracy')
 
 # Verify both animation frames and independent sprite attributes in shadow OAM.
 cpu = CPU()

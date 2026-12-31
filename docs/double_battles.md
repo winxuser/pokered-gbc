@@ -1,82 +1,82 @@
-# Double battles: experimental phase 1
+# Double battles: experimental phase 2
 
-This isolated debug arena establishes a four-active-battler system without
-changing the original single-battle core, `engine/battle/core.asm`, or the save
-format. It uses the uploaded 151-species party icon graphics, not battle
-front/back pictures.
+The four-active-battler debug arena is separate from the single-battle core
+and does not change the save format. It reuses the uploaded party icons.
 
 ## Run it
 
     make blue_debug -j2
 
-Open `pokeblue_debug.gbc` in a GBC emulator. Hold Select while entering the main
-menu from the title screen (e.g. hold Select and press Start). Choose **DOUBLE**
-from the debug menu. The normal FIGHT and DEBUG options are unchanged.
+Open `pokeblue_debug.gbc` in a GBC emulator. Hold Select while entering the
+main menu from the title screen (e.g. hold Select and press Start). Choose
+**DOUBLE**. The normal FIGHT and DEBUG options are unchanged.
 
-The fixture is Pikachu and Bulbasaur versus Charmander and Squirtle. There are
-four animated 16x16 icons and four independent HP values. Use Up/Down and A
-to choose an action for each living player battler. Single-target moves then
-allow Left/Right to choose the target. B goes back in target selection and
-quits from the move menu or action summary. A advances action summaries.
+The isolated Lv30 roster is Pikachu and Bulbasaur vs Charmander and Squirtle.
+Each has its own four moves and PP. Up/Down selects a move, A confirms, and
+Left/Right chooses a living opposing target for single-target moves. A
+zero-PP move cannot be selected; when all four are empty the menu offers
+Struggle. B returns from targeting, or from the second player's move menu
+to the first living player; B on the first player exits the arena.
+A advances action summaries.
 
-## Mechanics implemented
+## Implemented
 
-- Independent 16-bit HP and Speed records for four slots (two per side).
-- Two separate player choices, one for each surviving player battler.
-- Priority before Speed; exact ties use the lower slot for deterministic tests.
-- Fainted monsters cannot execute queued actions; a single-target move
-  retargets the opposing partner if the original target faints.
-- Tackle and Quick Attack target one foe. Rock Slide targets both foes.
-  Earthquake targets all other living battlers, including the user's ally.
-- Spread attacks use 75% of their test damage when more than one eligible
-  target is alive. HP subtraction saturates at zero.
-- Fainted sprites disappear; win, loss and draw are detected after each
-  complete action. The arena is repeatable and does not change saved party
-  data, EXP, money or story progress.
+- Independent HP, Speed, Attack, Defense, Special, types, moves and PP.
+  The roster uses the project's base stats at level 30 (15 DVs, no stat
+  experience). It is not yet loaded from an actual save.
+- Read move power, type, PP and accuracy from the existing ROM Moves table.
+  Use a 24-bit numerator and the level/stat damage formula with STAB and
+  the original project's type-effectiveness chart. Special attack and defense
+  both use the original single Special stat. Damage is capped at 255 for now.
+- Consume PP only when a battler acts. Accuracy is rolled per target (100%
+  moves and Swift/Struggle bypass rolls). Misses are reported.
+- Priority before Speed; exact ties favor the lower slot for reproducible
+  tests. Fainted mons cannot act, and invalid opposing targets retarget.
+- Rock Slide targets both foes and Earthquake targets all other battlers.
+  Spread damage is 75% when more than one living target is eligible.
+  Damage is calculated separately for each target, and HP saturates at zero.
+- Fainted icons disappear; win/loss/draw is checked after complete actions.
+- Deterministic opposing AI rotates through its move slots and falls back
+  to an available move. Struggle is a temporary no-PP fallback; its
+  special typeless damage and recoil are not implemented yet.
 
-This is deliberately a prototype, not the final doubles implementation.
-The four moves use **fixed test damage**, and the debug opponents use
-deterministic choices. No PP, accuracy, effectiveness, actual movesets,
-status/effects, switching/replacements, items, experience, battle animations,
-weather, abilities, link battles or real trainer integration are implemented.
-The release versions do not enable the arena.
+Still debug-only. No switching/replacements, real party ingestion or save
+writeback, stat stages, full move effects, critical hits, random damage
+variation, recoil, status, items, experience, weather, abilities, link
+battles or trainer integration. No changes to `engine/battle/core.asm`.
 
 ## Source layout
 
-- `constants/double_battle_constants.asm`: records, slots and move constants
-- `ram/double_battle_state.asm`: 55-byte transient arena state, an existing
-  180-byte WRAM union arm, with no increase to the save layout
-- `engine/battle/double_battle.asm`: turn selection and action resolution
-- `engine/battle/double_battle_ui.asm`: interface, targeting and icon rendering
+- `constants/double_battle_constants.asm`: record and move descriptor offsets
+- `ram/double_battle_state.asm`: 131-byte transient arena state in an existing
+  180-byte WRAM union arm; no save-layout increase
+- `engine/battle/double_battle.asm`: action selection and resolution
+- `engine/battle/double_battle_data.asm`: isolated roster and move ID mapping
+- `engine/battle/double_battle_damage.asm`: stat-based damage and type effects
+- `engine/battle/double_battle_ui.asm`: UI, targeting and icon rendering
 
-The debug engine is placed in ROM bank $2F alongside the existing custom
-icon loader. Only four slots of the existing two-frame tile range and OBJ
-palettes 0-3 are used. Future integration with ordinary battles must move
-the arena scratch data to dedicated banked WRAM so legacy move effects and
-animations cannot overwrite it.
+The debug engine is in ROM bank $2F alongside the custom icon loader.
+Normal gameplay integration must move the arena state to dedicated banked
+WRAM before legacy routines which share the union can be called.
 
-## Test
+## Tests
 
     python tools/test_double_battle.py
 
-Use `--rgbds /path/to/rgbds/bin` if RGBDS isn't on PATH. The test assembles
-and links the actual battle routines with stubbed game services, then executes
-1,000 reproducible randomized cases using a limited SM83 instruction harness.
-It covers priority/speed ordering, skipping fainted/acted battlers, results,
-retargeting, spread damage, and saturating 16-bit HP. It also checks both
-animation frames, sprite positions and OBJ attributes in shadow OAM. The
-no-custom-icons debug and ordinary release harness configurations are linked.
-
-The complete game still needs a build and emulator/hardware testing.
+Use `--rgbds /path/to/rgbds/bin` if RGBDS is not on PATH. The isolated RGBDS
+harness assembles and links the real engine with stubbed game services, runs
+1,000 randomized linked-code cases and checks PP initialization, exhaustion,
+per-target damage, immunity, miss behavior, sprite frames and attributes.
+It also links the no-icons debug and ordinary release configurations.
+Full game compilation and emulator testing remain necessary.
 
 ## Next milestones
 
-1. Real player/enemy party records, switch-in/replacement selection and
-   persistent party changes only after battles.
-2. Dedicated banked WRAM and complete four-battler state (stats, stages,
-   status, PP, volatile move effects).
-3. Actual damage, type matchups, accuracy, PP consumption, and move targeting
-   metadata, followed by additional move effects and residual damage.
-4. Full battle menu (Fight/Pokémon/Bag/Run as appropriate), HP bars, move
-   animations and smarter AI.
-5. Explicit double trainer battle entry and safe return to the overworld.
+1. Dedicated banked WRAM, real player/enemy party adapters, reserves and
+   switching/replacement selection.
+2. Compact original GBC four-battler HUD with HP bars, individual action
+   menus, target indicators, feedback/animations and intelligent AI.
+3. Complete move-target metadata and effects (including Protect, self/ally
+   targets, stat stages, status, criticals, recoil and residual damage).
+4. Explicit trainer and wild double-battle entry, safe return to the
+   overworld, rewards and party writeback; regression-test single battles.
