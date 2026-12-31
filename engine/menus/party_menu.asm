@@ -171,6 +171,7 @@ RedrawPartyMenu_::
 .afterDrawingMonEntries
 	ld b, SET_PAL_PARTY_MENU
 	call RunPaletteCommand
+	farcall RefreshPartyMenuIcons
 .printMessage
 	ld hl, wStatusFlags5
 	ld a, [hl]
