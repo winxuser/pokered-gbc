@@ -366,6 +366,9 @@ NEXTU
 wMonPartySpritesSavedOAM:: ds OBJ_SIZE * 4 * PARTY_LENGTH
 
 NEXTU
+INCLUDE "ram/double_battle_state.asm"
+
+NEXTU
 wTrainerCardBlkPacket:: ds $40
 
 NEXTU

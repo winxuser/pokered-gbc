@@ -396,3 +396,4 @@ INCLUDE "engine/items/tm_prices.asm"
 INCLUDE "color/animations.asm"
 
 INCLUDE "engine/gfx/custom_party_icons.asm"
+INCLUDE "engine/battle/double_battle.asm"

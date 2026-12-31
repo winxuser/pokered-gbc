@@ -20,7 +20,7 @@ IF DEF(_DEBUG)
 	call RunDefaultPaletteCommand
 
 	hlcoord 5, 6
-	ld b, 3
+	ld b, 5
 	ld c, 9
 	call TextBoxBorder
 
@@ -35,7 +35,7 @@ IF DEF(_DEBUG)
 	ld [wMenuWatchedKeys], a
 	xor a
 	ld [wMenuJoypadPollCount], a
-	inc a
+	ld a, 2
 	ld [wMaxMenuItem], a
 	ld a, 7
 	ld [wTopMenuItemY], a
@@ -53,7 +53,12 @@ IF DEF(_DEBUG)
 	ld a, [wCurrentMenuItem]
 	and a ; FIGHT?
 	jp z, TestBattle
+	cp 2
+	jr nz, .newGame
+	farcall DoubleBattleTest
+	jp DebugMenu
 
+.newGame
 	; DEBUG
 	ld hl, wStatusFlags6
 	set BIT_DEBUG_MODE, [hl]
@@ -67,7 +72,8 @@ DebugBattleRivalName:
 
 DebugMenuOptions:
 	db   "FIGHT"
-	next "DEBUG@"
+	next "DEBUG"
+	next "DOUBLE@"
 ELSE
 	ret
 ENDC
