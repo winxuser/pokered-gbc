@@ -131,60 +131,7 @@ DoubleBattleWaitInput:
 	jr z, .loop
 	ret
 
-DoubleBattleDrawField:
-	ld a, 1
-	ldh [hAutoBGTransferEnabled], a
-	call ClearScreen
-	hlcoord 3, 0
-	ld de, .title
-	call PlaceString
-	ld a, 2
-	call DoubleBattleGetName
-	hlcoord 0, 1
-	call PlaceString
-	ld a, 3
-	call DoubleBattleGetName
-	hlcoord 10, 1
-	call PlaceString
-	hlcoord 0, 4
-	ld de, wDoubleBattlers + DOUBLE_MON_SIZE * 2 + DOUBLE_MON_HP
-	call DoubleBattlePrintHP
-	hlcoord 10, 4
-	ld de, wDoubleBattlers + DOUBLE_MON_SIZE * 3 + DOUBLE_MON_HP
-	call DoubleBattlePrintHP
-	xor a
-	call DoubleBattleGetName
-	hlcoord 0, 6
-	call PlaceString
-	ld a, 1
-	call DoubleBattleGetName
-	hlcoord 10, 6
-	call PlaceString
-	hlcoord 0, 9
-	ld de, wDoubleBattlers + DOUBLE_MON_HP
-	call DoubleBattlePrintHP
-	hlcoord 10, 9
-	ld de, wDoubleBattlers + DOUBLE_MON_SIZE + DOUBLE_MON_HP
-	call DoubleBattlePrintHP
-	jp DoubleBattleDrawIcons
-.title
-	db "DOUBLE BATTLE@"
-
-DoubleBattlePrintHP:
-	ld a, 'H'
-	ld [hli], a
-	ld a, 'P'
-	ld [hli], a
-	push de
-	lb bc, 2, 3
-	call PrintNumber
-	ld a, '/'
-	ld [hli], a
-	pop de
-	inc de
-	inc de
-	lb bc, 2, 3
-	jp PrintNumber
+INCLUDE "engine/battle/double_battle_hud.asm"
 
 DoubleBattleClearPanel:
 	hlcoord 0, 11
@@ -198,6 +145,7 @@ DoubleBattleChooseAction:
 	ld [wDoubleChoice], a
 .draw
 	call DoubleBattleClearPanel
+	call DoubleBattleMarkActor
 	ld a, [wDoubleActor]
 	call DoubleBattleGetName
 	hlcoord 0, 11
@@ -205,18 +153,18 @@ DoubleBattleChooseAction:
 	hlcoord 2, 12
 	ld de, .fight
 	call PlaceString
-	hlcoord 2, 13
+	hlcoord 12, 12
 	ld de, .switch
 	call PlaceString
 	hlcoord 0, 12
 	ld a, [wDoubleChoice]
-	ld bc, SCREEN_WIDTH
+	ld bc, 10
 	call AddNTimes
 	ld [hl], '▶'
 	ld a, [wDoubleActor]
 	call DoubleBattleReserveSlot
 	call DoubleBattleGetName
-	hlcoord 0, 15
+	hlcoord 0, 14
 	call PlaceString
 	ld a, [wDoubleActor]
 	call DoubleBattleReserveSlot
@@ -224,14 +172,14 @@ DoubleBattleChooseAction:
 	inc hl
 	ld d, h
 	ld e, l
-	hlcoord 10, 15
+	hlcoord 10, 14
 	call DoubleBattlePrintHP
 	call DoubleBattleCanSwitch
 	ld de, .unavailable
 	jr z, .status
 	ld de, .available
 .status
-	hlcoord 0, 16
+	hlcoord 0, 15
 	call PlaceString
 	hlcoord 0, 17
 	ld de, .controls
@@ -242,7 +190,7 @@ DoubleBattleChooseAction:
 	jr nz, .cancel
 	bit B_PAD_A, a
 	jr nz, .confirm
-	and PAD_UP | PAD_DOWN
+	and PAD_UP | PAD_DOWN | PAD_LEFT | PAD_RIGHT
 	jr z, .input
 	ld a, [wDoubleChoice]
 	xor 1
@@ -267,7 +215,7 @@ DoubleBattleChooseAction:
 .fight
 	db "FIGHT@"
 .switch
-	db "SWITCH@"
+	db "POKéMON@"
 .available
 	db "RESERVE READY@"
 .unavailable
@@ -276,6 +224,7 @@ DoubleBattleChooseAction:
 	db "A:SELECT  B:BACK@"
 
 DoubleBattleChooseMove:
+	call DoubleBattleMarkActor
 	call DoubleBattleFirstUsableMove
 	ld [wDoubleChoice], a
 .draw
@@ -363,6 +312,8 @@ DoubleBattleChooseMove:
 	jp c, .draw
 	jr .store
 .spread
+	call DoubleBattleConfirmSpread
+	jp c, .draw
 	ld a, DOUBLE_NO_BATTLER
 	ld [wDoubleTarget], a
 .store
@@ -396,6 +347,43 @@ DoubleBattleChooseMove:
 .controls
 	db "A:SELECT  B:BACK@"
 
+; A = spread move descriptor. Show all affected slots before committing.
+DoubleBattleConfirmSpread:
+	push af
+	call DoubleBattleClearPanel
+	pop af
+	call DoubleBattleMarkSpread
+	hlcoord 0, 12
+	ld de, .foes
+	ld a, [wDoubleMove]
+	cp DOUBLE_MOVE_EARTHQUAKE
+	jr nz, .prompt
+	ld de, .others
+.prompt
+	call PlaceString
+	hlcoord 0, 17
+	ld de, .controls
+	call PlaceString
+.input
+	call DoubleBattleWaitInput
+	bit B_PAD_B, a
+	jr nz, .cancel
+	bit B_PAD_A, a
+	jr z, .input
+	call DoubleBattleMarkActor
+	and a
+	ret
+.cancel
+	call DoubleBattleMarkActor
+	scf
+	ret
+.foes
+	db "TARGETS BOTH FOES@"
+.others
+	db "TARGETS ALL OTHERS@"
+.controls
+	db "A:OK  B:BACK@"
+
 DoubleBattleChooseTarget:
 	ld a, 2
 	call DoubleBattleIsAlive
@@ -406,6 +394,7 @@ DoubleBattleChooseTarget:
 	ld [wDoubleTarget], a
 .draw
 	call DoubleBattleClearPanel
+	call DoubleBattleMarkTarget
 	hlcoord 0, 12
 	ld de, .prompt
 	call PlaceString
@@ -433,9 +422,11 @@ DoubleBattleChooseTarget:
 	ld [wDoubleTarget], a
 	jp .draw
 .confirm
+	call DoubleBattleMarkActor
 	and a
 	ret
 .cancel
+	call DoubleBattleMarkActor
 	scf
 	ret
 .prompt
@@ -444,6 +435,7 @@ DoubleBattleChooseTarget:
 	db "A:OK  B:BACK@"
 
 DoubleBattleShowAction:
+	call DoubleBattleMarkActor
 	ld a, [wDoubleActor]
 	call DoubleBattleGetName
 	hlcoord 0, 12

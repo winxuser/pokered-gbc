@@ -41,6 +41,12 @@ DEF rLCDC EQU $ff40
 DEF LCDC_ON EQU $80
 DEF rWBK EQU $ff70
 DEF W2_UseOBP1 EQU $d703
+DEF W2_ForceBGPUpdate EQU $d788
+DEF W2_TilesetPaletteMap EQU $d200
+DEF W2_StaticPaletteMapChanged EQU $d702
+DEF PAL_GREENBAR EQU $1f
+DEF PAL_YELLOWBAR EQU $20
+DEF PAL_REDBAR EQU $21
 DEF W2_ForceOBPUpdate EQU $d789
 DEF wUpdateSpritesEnabled EQU $c000
 DEF wShadowOAM EQU $c100
@@ -86,13 +92,30 @@ Random:
  ld a, [$c480]
  ret
 ClearSprites: ret
-ClearScreen: ret
+ClearScreen:
+ ld hl, wTileMap
+ ld bc, 20 * 18
+ ld a, ' '
+ jp TestFillMemory
 LoadFontTilePatterns: ret
+LoadTextBoxTilePatterns: ret
+LoadHpBarAndStatusTilePatterns: ret
+LoadSGBPalette: ret
 RunPaletteCommand: ret
 ClearSpritePaletteMap: ret
 Bankswitch: ret
 GBPalNormal: ret
-FillMemory: ret
+FillMemory:
+TestFillMemory:
+ ld d, a
+.loop
+ ld a, d
+ ld [hli], a
+ dec bc
+ ld a, b
+ or c
+ jr nz, .loop
+ ret
 FarCopyData:
 CopyData:
  ld a, [hli]
@@ -118,9 +141,27 @@ Joypad:
  ld hl, $c481
  inc [hl]
  ret
-PlaceString: ret
-PrintNumber: ret
-ClearScreenArea: ret
+; Minimal stand-ins for the game's tile-print services. They preserve
+; fixed-width layout so the actual HUD writes can be checked.
+PlaceString:
+ ld a, [de]
+ cp $50
+ ret z
+ ld [hli], a
+ inc de
+ jr PlaceString
+PrintNumber:
+ ld a, '0'
+.loop
+ ld [hli], a
+ dec c
+ jr nz, .loop
+ ret
+ClearScreenArea:
+ ; All arena calls clear full-width rows from HL.
+ ld bc, 7 * 20
+ ld a, ' '
+ jp TestFillMemory
 SECTION "Test icon loader", ROMX, BANK[$2f]
 ; Record the actual species loaded into each active icon slot.
 LoadCustomPartyIcon:

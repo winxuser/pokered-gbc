@@ -14,10 +14,13 @@ IF CUSTOM_PARTY_ICONS
 	call ClearSprites
 	call ClearScreen
 	call LoadFontTilePatterns
+	call LoadTextBoxTilePatterns
+	call LoadHpBarAndStatusTilePatterns
 	ld b, SET_PAL_GENERIC
 	call RunPaletteCommand
 	farcall ClearSpritePaletteMap
 	call GBPalNormal
+	call DoubleBattleInitHUDPalettes
 	ld hl, wDoubleBattleState
 	ld bc, wDoubleBattleStateEnd - wDoubleBattleState
 	xor a

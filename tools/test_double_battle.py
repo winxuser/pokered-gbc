@@ -356,6 +356,73 @@ cpu.run('DoubleBattleResolveMove')
 assert cpu.hp(2)<100 and cpu.mem[symbols['wDoubleMissCount']]==0
 print('PASS: accuracy miss consumes PP, Swift bypasses accuracy')
 
+# HUD: exact 16-bit ratio, zero/invalid/max HP, single-pixel sliver, and
+# independent colour thresholds, with randomized high-word values.
+for i in range(1500):
+ cpu=CPU()
+ max_hp=random.choice([0,1,8,70,255,256,999,65535,random.randrange(65536)])
+ hp=random.choice([0,1,max_hp,max_hp//2,max_hp//5,random.randrange(65536)])
+ slot=i%4
+ cpu.setmon(slot,hp,100,0,2)
+ base=p+slot*24
+ cpu.mem[base+3:base+5]=max_hp.to_bytes(2,'big')
+ want=0 if not hp or not max_hp else max(1,min(40,hp*40//max_hp))
+ assert cpu.run('DoubleBattleHPGaugePixels',slot)==want,(hp,max_hp,want,cpu.r[7])
+ expected_palette=2 if want>20 else 3 if want>8 else 4
+ assert cpu.run('DoubleBattleGaugePalette',want)==expected_palette
+print('PASS: 1,500 full-word HP gauge cases, clamp, sliver and colour thresholds')
+
+# Draw all four actual HUDs: verify tile boundaries, cap tiles,
+# independent colour-map assignments and exact marker positions.
+cpu=setup_commands()
+for slot,hp in enumerate([70,38,14,0]):
+ cpu.mem[p+slot*24+1:p+slot*24+3]=hp.to_bytes(2,'big')
+cpu.run('DoubleBattleDrawField')
+tilemap=0xc200
+palette_map=0xd200
+coords=[(1,9),(11,9),(1,4),(11,4)]
+pixels=[40,20,7,0]
+palettes=[2,3,4,4]
+for (x,y),value,palette in zip(coords,pixels,palettes):
+ offset=y*20+x
+ middle=[0x63+min(8,max(0,value-i*8)) for i in range(5)]
+ assert list(cpu.mem[tilemap+offset:tilemap+offset+8])==[0x71,0x62,*middle,0x6d]
+ assert list(cpu.mem[palette_map+offset:palette_map+offset+8])==[palette]*8
+ assert cpu.mem[palette_map+offset-1]==0 and cpu.mem[palette_map+offset+8]==0
+ assert cpu.mem[tilemap+offset-1]==0x7f and cpu.mem[tilemap+offset+8]==0x7f
+assert cpu.mem[0xd702]==3 and cpu.mem[0xff70]==0
+assert list(cpu.mem[tilemap+10*20:tilemap+11*20])==[0x7a]*20
+# The fixed level text fits beside the numeric HP without crossing columns.
+for x,y in [(0,1),(10,1),(0,6),(10,6)]:
+ assert list(cpu.mem[tilemap+y*20+x:tilemap+y*20+x+3])==[0x8b,0xf9,0xf6]
+ assert cpu.mem[tilemap+y*20+x+6]==0xf3 # '/' charmap
+# Fainted opponent's text occupies its absent icon's row.
+assert list(cpu.mem[tilemap+2*20+13:tilemap+2*20+16])==[0x85,0x8d,0x93]
+# Draw marker for the actor and one selected target; fainted target won't
+# be selected by the menu, but the marker routine itself just draws a slot.
+cpu.set('wDoubleActor',0)
+cpu.set('wDoubleTarget',2)
+cpu.run('DoubleBattleMarkTarget')
+marker=[tilemap+7*20+1,tilemap+7*20+11,tilemap+2*20+1,tilemap+2*20+11]
+assert [cpu.mem[m] for m in marker]==[0xed,0x7f,0xec,0x7f]
+cpu.run('DoubleBattleMarkSpread',2)
+assert [cpu.mem[m] for m in marker]==[0xed,0x7f,0xec,0x7f]
+cpu.run('DoubleBattleMarkSpread',3)
+assert [cpu.mem[m] for m in marker]==[0xed,0xec,0xec,0x7f]
+cpu.run('DoubleBattleClearMarkers')
+assert [cpu.mem[m] for m in marker]==[0x7f]*4
+print('PASS: four independent HP bars, palette map, levels, faint labels, and single/spread target pointers')
+
+cpu=setup_commands()
+cpu.mem[p+15]=2 # exercise the spread preview even with the initial fixture
+input_script(cpu,[1,1,1])
+assert not cpu.f&C and cpu.mem[p+7]==2 and cpu.mem[p+8]==255
+cpu=setup_commands()
+cpu.mem[p+15]=3
+input_script(cpu,[1,1,2,128,1,1]) # cancel spread, choose a single-target move
+assert not cpu.f&C and cpu.mem[p+7]==1 and cpu.mem[p+8]==2
+print('PASS: spread confirmation and cancellation through the linked menu')
+
 # Verify both animation frames and independent sprite attributes in shadow OAM.
 cpu = CPU()
 for i in range(4):

@@ -1,4 +1,4 @@
-# Double battles: experimental phase 3
+# Double battles: experimental phase 4
 
 The four-active-battler debug arena is separate from the single-battle core
 and does not change the save format. It reuses the uploaded party icons.
@@ -19,10 +19,13 @@ reserve:
 | Player | Pikachu, Bulbasaur | Geodude |
 | Foe | Charmander, Squirtle | Pidgey |
 
-Use Up/Down and A to select **FIGHT** or **SWITCH** for each living player
-battler. The command panel shows the current reserve's name, HP and
+Use the D-pad and A to select **FIGHT** or **POKéMON** for each living player
+battler. The latter queues a switch. The command panel shows the current reserve's name, HP and
 availability. Fight opens four moves and PP; Left/Right selects the living
-opposing target for single-target moves. A zero-PP move cannot be selected;
+opposing target for single-target moves. A filled field pointer identifies
+the acting battler; an open pointer identifies each selected target. Spread
+moves preview their living targets and require A to confirm (B to cancel).
+A zero-PP move cannot be selected;
 all-empty movesets offer Struggle. Switch queues the available reserve;
 both active mons may not claim the same reserve in one turn.
 
@@ -33,6 +36,16 @@ round if a reserve remains. When both slots are empty, the reserve fills
 the leftmost slot; the remaining mon can fight alone.
 
 ## Implemented
+
+- Compact four-battler HUD with a species name, fixed fixture level, numeric
+  HP, a 40-pixel gauge, and a FNT marker if fainted. Each gauge uses the
+  game's existing green/yellow/red palettes through independent static map
+  regions in bank 2. Green is above half, yellow above a fifth, and red at
+  or below a fifth of the displayed gauge. Ratio calculation supports
+  16-bit HP and displays at least a pixel for a living mon.
+- Distinct command panel, field actor pointer, and single-target or spread
+  target previews. Icons retain their 16x16 frame animations. No shared
+  single-battle HP globals are written by the HUD.
 
 - Independent HP, Speed, Attack, Defense, Special, types, moves and PP.
   The roster uses the project's base stats at level 30 (15 DVs, no stat
@@ -76,7 +89,8 @@ battles or trainer integration. No changes to `engine/battle/core.asm`.
 - `engine/battle/double_battle_data.asm`: isolated roster and move ID mapping
 - `engine/battle/double_battle_switch.asm`: switch queue, roster exchange and forced replacements
 - `engine/battle/double_battle_damage.asm`: stat-based damage and type effects
-- `engine/battle/double_battle_ui.asm`: UI, targeting and icon rendering
+- `engine/battle/double_battle_ui.asm`: commands, targeting and icon rendering
+- `engine/battle/double_battle_hud.asm`: independent gauges, palette regions, levels and field pointers
 
 The debug engine is in ROM bank $2F alongside the custom icon loader.
 Normal gameplay integration must move the arena state to dedicated banked
@@ -89,9 +103,13 @@ WRAM before legacy routines which share the union can be called.
 Use `--rgbds /path/to/rgbds/bin` if RGBDS is not on PATH. The isolated RGBDS
 harness assembles and links the real engine with stubbed game services, runs
 1,000 randomized damage/action cases, 250 randomized switch cases, all 64
-alive/fainted roster patterns, and scripted command-button navigation. It
+alive/fainted roster patterns, 1,500 randomized full-word HP ratio cases,
+and scripted command-button navigation. It
 checks PP initialization/exhaustion, per-target damage, immunity, miss
-behavior, dynamic species labels, icon reloads, animation and attributes.
+behavior, dynamic species labels, icon reloads, animation, target preview
+confirmation/cancellation, gauge tile positions and palette map regions.
+Game palette/VRAM transfer services are stubbed; actual hardware colours
+and artwork still require full ROM testing.
 It also links the no-icons debug and ordinary release configurations.
 Full game compilation and emulator testing remain necessary.
 
@@ -99,8 +117,8 @@ Full game compilation and emulator testing remain necessary.
 
 1. Dedicated banked WRAM, real player/enemy party adapters, full six-member teams
    and selectable forced replacements.
-2. Compact original GBC four-battler HUD with HP bars, individual action
-   menus, target indicators, feedback/animations and intelligent AI.
+2. Full Bag/Run command handling, real status conditions, smoother gauge
+   updates, action feedback/animations and intelligent AI.
 3. Complete move-target metadata and effects (including Protect, self/ally
    targets, stat stages, status, criticals, recoil and residual damage).
 4. Explicit trainer and wild double-battle entry, safe return to the
