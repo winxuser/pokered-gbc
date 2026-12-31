@@ -75,6 +75,8 @@ class CPU:
    if o&8:self.r[7]=self.mem[hl]
    else:self.mem[hl]=self.r[7]
    self.setrr(2,hl+(1 if o<0x30 else -1));return
+  if o==0x1a:self.r[7]=self.mem[self.rr(1)];return
+  if o==0x37:self.f=(self.f&Z)|C;return
   if o==0x12:self.mem[self.rr(1)]=self.r[7];return
   if o&0xcf in (0xc5,0xc1):
    i=(o>>4)&3
@@ -84,6 +86,8 @@ class CPU:
     if i==3:self.r[7]=v>>8;self.f=v&0xf0
     else:self.setrr(i,v)
    return
+  if o==0xe0:self.mem[0xff00+self.fetch()]=self.r[7];return
+  if o==0xf0:self.r[7]=self.mem[0xff00+self.fetch()];return
   if o==0xea:self.mem[self.word()]=self.r[7];return
   if o==0xfa:self.r[7]=self.mem[self.word()];return
   if o in (0xc6,0xce,0xd6,0xde,0xe6,0xee,0xf6,0xfe):self.alu((o>>3)&7,self.fetch());return
@@ -180,10 +184,12 @@ print('PASS: 1,000 linked-code cases for priority, speed, stat damage, STAB, typ
 # Real initial PP, independent depletion, and automatic fallback when empty.
 cpu=CPU()
 p=symbols['wDoubleBattlers'];q=symbols['DoubleBattleTestParty']
-cpu.mem[p:p+96]=cpu.mem[q:q+96]
+cpu.mem[p:p+144]=cpu.mem[q:q+144]
 cpu.run('DoubleBattleInitPP')
 assert list(cpu.mem[p+19:p+23])==[15,30,20,15]
 assert list(cpu.mem[p+24+19:p+24+23])==[10,25,15,35]
+assert list(cpu.mem[p+4*24+19:p+4*24+23])==[10,10,35,15]
+assert list(cpu.mem[p+5*24+19:p+5*24+23])==[35,30,35,20]
 cpu.set('wDoubleActor',0)
 cpu.mem[p+19:p+23]=bytes([0,0,2,0])
 assert cpu.run('DoubleBattleFirstUsableMove')==2
@@ -197,7 +203,7 @@ assert list(cpu.mem[p+19:p+23])==[0]*4 and cpu.hp(2)<72
 print('PASS: independent starting PP, depleted-slot handling and Struggle fallback')
 # The opposing move choices rotate and preserve their independent targets.
 cpu=CPU()
-cpu.mem[p:p+96]=cpu.mem[q:q+96]
+cpu.mem[p:p+144]=cpu.mem[q:q+144]
 cpu.run('DoubleBattleInitPP')
 for turn in range(4):
  cpu.set('wDoubleRound',turn)
@@ -207,6 +213,136 @@ for turn in range(4):
  assert cpu.mem[p+2*24+8]==0 and cpu.mem[p+3*24+8]==1
 print('PASS: distinct opposing movesets and rotating action choices')
 
+
+# Switch and replacement engine: randomized six-record fixtures. Check
+# exact swap of the entire record, except for the incoming acted flag.
+for i in range(250):
+ cpu=CPU()
+ for j in range(6):
+  cpu.setmon(j,random.randrange(1,300),random.randrange(1,500),random.randrange(13),random.randrange(4),random.randrange(2),pp=random.randrange(41))
+ actor=random.randrange(4)
+ reserve=4+actor//2
+ # Configure partner's intent to a non-switch action.
+ cpu.set('wDoubleActor',actor)
+ cpu.run('DoubleBattleQueueSwitch')
+ assert not cpu.f&C
+ assert cpu.mem[p+actor*24+7]==15
+ # No partner may claim the same reserve in the same command phase.
+ if actor%2==0:
+  cpu.set('wDoubleActor',actor+1)
+  cpu.run('DoubleBattleQueueSwitch')
+  assert cpu.f&C
+  cpu.set('wDoubleActor',actor)
+ # Switch beats even a faster Quick Attack, and the reserve cannot act.
+ cpu.run('DoubleBattleResetActions')
+ for j in range(4):
+  if j!=actor:cpu.mem[p+j*24+7]=1
+ assert cpu.run('DoubleBattleFindNextActor')==actor
+ before=[bytes(cpu.mem[p+j*24:p+(j+1)*24]) for j in range(6)]
+ cpu.run('DoubleBattleResolveMove')
+ incoming=bytearray(before[reserve]);incoming[9]=1
+ outgoing=bytearray(before[actor]);outgoing[9]=1
+ assert cpu.mem[p+actor*24:p+(actor+1)*24]==incoming
+ assert cpu.mem[p+reserve*24:p+(reserve+1)*24]==outgoing
+ assert all(cpu.mem[p+j*24:p+(j+1)*24]==before[j] for j in range(6) if j not in (actor,reserve))
+ assert cpu.run('DoubleBattleFindNextActor')!=actor
+ # The next attack targets the newly arrived occupant, never the bench.
+ opponent=(actor^2)&2
+ cpu.set('wDoubleActor',opponent)
+ cpu.mem[p+opponent*24+8]=actor
+ oldbench=cpu.hp(reserve)
+ cpu.run('DoubleBattleResolveMove')
+ assert cpu.hp(reserve)==oldbench
+print('PASS: 250 randomized switches, priority, full record persistence, duplicate claim prevention and bench isolation')
+
+# Invalid, fainted, or exhausted reserves cannot be voluntarily selected.
+cpu=CPU()
+cpu.setmon(0,0,100,0,2)
+cpu.setmon(4,80,100,0,2)
+cpu.set('wDoubleActor',0)
+cpu.run('DoubleBattleQueueSwitch')
+assert cpu.f&C
+cpu.setmon(0,80,100,0,2)
+cpu.setmon(4,0,100,0,2)
+cpu.run('DoubleBattleQueueSwitch')
+assert cpu.f&C
+cpu.set('wDoubleActor',4)
+cpu.run('DoubleBattleSwapReserve')
+assert cpu.f&C
+
+# Exhaustive patterns: all 64 living/fainted combinations. Replace only
+# the lowest vacant active slot on each side, and check outcome from roster.
+for mask in range(64):
+ cpu=CPU()
+ hp=[(80+j) if mask&(1<<j) else 0 for j in range(6)]
+ for j in range(6):cpu.setmon(j,hp[j],100,0,2)
+ left=any(hp[j] for j in (0,1,4));right=any(hp[j] for j in (2,3,5))
+ result=0 if left and right else 1 if left else 2 if right else 3
+ assert cpu.run('DoubleBattleGetResult')==result
+ expected=hp.copy();replaced=0
+ for slot in range(4):
+  reserve=4+slot//2
+  if not expected[slot] and expected[reserve]:
+   expected[slot],expected[reserve]=expected[reserve],expected[slot]
+   replaced+=1
+ assert cpu.run('DoubleBattleReplaceFainted')==replaced
+ assert [cpu.hp(j) for j in range(6)]==expected
+ assert cpu.run('DoubleBattleGetResult')==result
+ assert cpu.run('DoubleBattleReplaceFainted')==0
+print('PASS: all 64 alive/fainted patterns, between-round replacements and complete-roster results')
+
+# Names follow the actual dex in active and reserve records after swapping.
+cpu=CPU()
+cpu.mem[p:p+144]=cpu.mem[q:q+144]
+cpu.set('wDoubleActor',0)
+cpu.run('DoubleBattleQueueSwitch')
+cpu.run('DoubleBattleResolveMove')
+cpu.run('DoubleBattleGetName',0)
+name=cpu.rr(1)
+assert name==symbols['DoubleBattleNamePointers.geodude']
+cpu.run('DoubleBattleGetName',4)
+assert cpu.rr(1)==symbols['DoubleBattleNamePointers.pikachu']
+# The deterministic opponent should switch when its HP is low.
+cpu.mem[p:p+144]=cpu.mem[q:q+144]
+cpu.mem[p+2*24+2]=10
+cpu.set('wDoubleRound',3)
+cpu.run('DoubleBattleChooseEnemyMoves')
+assert cpu.mem[p+2*24+7]==15
+print('PASS: dynamic species labels and enemy low-HP switching')
+
+# Script actual command-menu button presses. The UI services are stubs,
+# but the selection/backtracking/input routines are the real linked code.
+def setup_commands():
+ cpu=CPU()
+ cpu.mem[p:p+144]=cpu.mem[q:q+144]
+ cpu.run('DoubleBattleInitPP')
+ cpu.run('DoubleBattleClearChoices')
+ cpu.set('wDoubleActor',0)
+ return cpu
+
+def input_script(cpu,keys):
+ cpu.mem[0xc481]=0
+ cpu.mem[0xc482:0xc482+len(keys)]=bytes(keys)
+ cpu.run('DoubleBattleChooseAction')
+ assert cpu.mem[0xc481]==len(keys)
+
+cpu=setup_commands()
+input_script(cpu,[128,1]) # down to Switch, A
+assert cpu.mem[p+7]==15 and not cpu.f&C
+cpu.set('wDoubleActor',1)
+input_script(cpu,[128,1,2]) # reserve is claimed, B returns
+assert cpu.f&C and cpu.mem[p+24+7]!=15
+cpu.set('wDoubleActor',0)
+cpu.run('DoubleBattleResolveMove')
+cpu.run('DoubleBattleLoadIcons')
+assert list(cpu.mem[0xc4a0:0xc4a4])==[74,1,4,7]
+cpu=setup_commands()
+input_script(cpu,[1,2,128,1]) # Fight, back, Switch
+assert not cpu.f&C and cpu.mem[p+7]==15
+cpu=setup_commands()
+input_script(cpu,[1,1,16,1]) # Fight, move, right target, confirm
+assert not cpu.f&C and cpu.mem[p+7]==4 and cpu.mem[p+8]==3
+print('PASS: scripted Fight/Switch menus, B navigation, blocked duplicate and reloaded species icons')
 
 # Forced miss consumes PP, but not HP. A full-accuracy attack still hits.
 cpu=CPU()

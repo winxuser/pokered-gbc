@@ -138,11 +138,13 @@ DoubleBattleDrawField:
 	hlcoord 3, 0
 	ld de, .title
 	call PlaceString
+	ld a, 2
+	call DoubleBattleGetName
 	hlcoord 0, 1
-	ld de, DoubleBattleCharmander
 	call PlaceString
-	hlcoord 11, 1
-	ld de, DoubleBattleSquirtle
+	ld a, 3
+	call DoubleBattleGetName
+	hlcoord 10, 1
 	call PlaceString
 	hlcoord 0, 4
 	ld de, wDoubleBattlers + DOUBLE_MON_SIZE * 2 + DOUBLE_MON_HP
@@ -150,11 +152,13 @@ DoubleBattleDrawField:
 	hlcoord 10, 4
 	ld de, wDoubleBattlers + DOUBLE_MON_SIZE * 3 + DOUBLE_MON_HP
 	call DoubleBattlePrintHP
+	xor a
+	call DoubleBattleGetName
 	hlcoord 0, 6
-	ld de, DoubleBattlePikachu
 	call PlaceString
+	ld a, 1
+	call DoubleBattleGetName
 	hlcoord 10, 6
-	ld de, DoubleBattleBulbasaur
 	call PlaceString
 	hlcoord 0, 9
 	ld de, wDoubleBattlers + DOUBLE_MON_HP
@@ -186,6 +190,90 @@ DoubleBattleClearPanel:
 	hlcoord 0, 11
 	lb bc, 7, SCREEN_WIDTH
 	jp ClearScreenArea
+
+; Original arena command panel, distinct from the single-battle menu.
+; Fight opens the four-move list; Switch queues the displayed reserve.
+DoubleBattleChooseAction:
+	xor a
+	ld [wDoubleChoice], a
+.draw
+	call DoubleBattleClearPanel
+	ld a, [wDoubleActor]
+	call DoubleBattleGetName
+	hlcoord 0, 11
+	call PlaceString
+	hlcoord 2, 12
+	ld de, .fight
+	call PlaceString
+	hlcoord 2, 13
+	ld de, .switch
+	call PlaceString
+	hlcoord 0, 12
+	ld a, [wDoubleChoice]
+	ld bc, SCREEN_WIDTH
+	call AddNTimes
+	ld [hl], '▶'
+	ld a, [wDoubleActor]
+	call DoubleBattleReserveSlot
+	call DoubleBattleGetName
+	hlcoord 0, 15
+	call PlaceString
+	ld a, [wDoubleActor]
+	call DoubleBattleReserveSlot
+	call DoubleBattleGetMon
+	inc hl
+	ld d, h
+	ld e, l
+	hlcoord 10, 15
+	call DoubleBattlePrintHP
+	call DoubleBattleCanSwitch
+	ld de, .unavailable
+	jr z, .status
+	ld de, .available
+.status
+	hlcoord 0, 16
+	call PlaceString
+	hlcoord 0, 17
+	ld de, .controls
+	call PlaceString
+.input
+	call DoubleBattleWaitInput
+	bit B_PAD_B, a
+	jr nz, .cancel
+	bit B_PAD_A, a
+	jr nz, .confirm
+	and PAD_UP | PAD_DOWN
+	jr z, .input
+	ld a, [wDoubleChoice]
+	xor 1
+	ld [wDoubleChoice], a
+	jp .draw
+.confirm
+	ld a, [wDoubleChoice]
+	and a
+	jr nz, .chooseSwitch
+	call DoubleBattleChooseMove
+	jp c, DoubleBattleChooseAction
+	and a
+	ret
+.chooseSwitch
+	call DoubleBattleQueueSwitch
+	jr c, .input
+	and a
+	ret
+.cancel
+	scf
+	ret
+.fight
+	db "FIGHT@"
+.switch
+	db "SWITCH@"
+.available
+	db "RESERVE READY@"
+.unavailable
+	db "RESERVE UNAVAILABLE@"
+.controls
+	db "A:SELECT  B:BACK@"
 
 DoubleBattleChooseMove:
 	call DoubleBattleFirstUsableMove
@@ -246,17 +334,6 @@ DoubleBattleChooseMove:
 .controlsLine
 	hlcoord 0, 17
 	ld de, .controls
-	ld a, [wDoubleActor]
-	and a
-	jr z, .printControls
-	push hl
-	xor a
-	call DoubleBattleIsAlive
-	pop hl
-	ld de, .controls
-	jr z, .printControls
-	ld de, .backControls
-.printControls
 	call PlaceString
 .input
 	call DoubleBattleWaitInput
@@ -317,8 +394,6 @@ DoubleBattleChooseMove:
 .struggle
 	db "▶ STRUGGLE@"
 .controls
-	db "A:SELECT  B:QUIT@"
-.backControls
 	db "A:SELECT  B:BACK@"
 
 DoubleBattleChooseTarget:
@@ -373,6 +448,19 @@ DoubleBattleShowAction:
 	call DoubleBattleGetName
 	hlcoord 0, 12
 	call PlaceString
+	ld a, [wDoubleMove]
+	cp DOUBLE_ACTION_SWITCH
+	jr nz, .attack
+	hlcoord 0, 13
+	ld de, .entered
+	ld a, [wDoubleMissCount]
+	and a
+	jr z, .switchMessage
+	ld de, .switchFailed
+.switchMessage
+	call PlaceString
+	jr .continue
+.attack
 	hlcoord 0, 13
 	ld de, .used
 	call PlaceString
@@ -391,10 +479,27 @@ DoubleBattleShowAction:
 	ld de, .controls
 	call PlaceString
 	jp DoubleBattleWaitContinue
+.entered
+	db "ENTERED BATTLE!@"
+.switchFailed
+	db "SWITCH FAILED!@"
 .miss
 	db "A TARGET WAS MISSED!@"
 .used
 	db "USED@"
+.controls
+	db "A:NEXT  B:QUIT@"
+
+DoubleBattleShowReplacement:
+	hlcoord 0, 12
+	ld de, .message
+	call PlaceString
+	hlcoord 0, 17
+	ld de, .controls
+	call PlaceString
+	jp DoubleBattleWaitContinue
+.message
+	db "RESERVES SENT OUT!@"
 .controls
 	db "A:NEXT  B:QUIT@"
 
@@ -435,9 +540,30 @@ DoubleBattleWaitContinue:
 	scf
 	ret
 
+; Resolve names by species, not active slot: records move when switching.
 DoubleBattleGetName:
+	call DoubleBattleGetMon
+	ld b, [hl]
 	ld hl, DoubleBattleNamePointers
-	jr DoubleBattleGetTextPointer
+.loop
+	ld a, [hli]
+	and a
+	jr z, .unknown
+	cp b
+	jr z, .match
+	inc hl
+	inc hl
+	jr .loop
+.match
+	ld e, [hl]
+	inc hl
+	ld d, [hl]
+	ret
+.unknown
+	ld de, .unknownName
+	ret
+.unknownName
+	db "UNKNOWN@"
 DoubleBattleGetMoveName:
 	ld hl, DoubleBattleMovePointers
 DoubleBattleGetTextPointer:
@@ -451,18 +577,31 @@ DoubleBattleGetTextPointer:
 	ret
 
 DoubleBattleNamePointers:
-	dw DoubleBattlePikachu, DoubleBattleBulbasaur
-	dw DoubleBattleCharmander, DoubleBattleSquirtle
-DoubleBattlePikachu: db "PIKACHU@"
-DoubleBattleBulbasaur: db "BULBASAUR@"
-DoubleBattleCharmander: db "CHARMANDER@"
-DoubleBattleSquirtle: db "SQUIRTLE@"
+	db 25
+	dw .pikachu
+	db 1
+	dw .bulbasaur
+	db 4
+	dw .charmander
+	db 7
+	dw .squirtle
+	db 74
+	dw .geodude
+	db 16
+	dw .pidgey
+	db 0
+.pikachu: db "PIKACHU@"
+.bulbasaur: db "BULBASAUR@"
+.charmander: db "CHARMANDER@"
+.squirtle: db "SQUIRTLE@"
+.geodude: db "GEODUDE@"
+.pidgey: db "PIDGEY@"
 
 DoubleBattleMovePointers:
 	dw DoubleBattleTackle, DoubleBattleQuickAttack
 	dw DoubleBattleRockSlide, DoubleBattleEarthquake
 	dw .thunderbolt, .vineWhip, .ember, .waterGun
-	dw .swift, .bodySlam, .razorLeaf, .bubblebeam, .scratch, .struggle
+	dw .swift, .bodySlam, .razorLeaf, .bubblebeam, .scratch, .struggle, .gust
 .thunderbolt: db "THUNDERBOLT@"
 .vineWhip: db "VINE WHIP@"
 .ember: db "EMBER@"
@@ -473,6 +612,7 @@ DoubleBattleMovePointers:
 .bubblebeam: db "BUBBLEBEAM@"
 .scratch: db "SCRATCH@"
 .struggle: db "STRUGGLE@"
+.gust: db "GUST@"
 DoubleBattleTackle: db "TACKLE@"
 DoubleBattleQuickAttack: db "QUICK ATTACK@"
 DoubleBattleRockSlide: db "ROCK SLIDE@"

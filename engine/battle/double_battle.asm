@@ -24,7 +24,7 @@ IF CUSTOM_PARTY_ICONS
 	call FillMemory
 	ld hl, DoubleBattleTestParty
 	ld de, wDoubleBattlers
-	ld bc, DOUBLE_MON_SIZE * DOUBLE_BATTLER_COUNT
+	ld bc, DOUBLE_MON_SIZE * DOUBLE_ROSTER_COUNT
 	call CopyData
 	call DoubleBattleInitPP
 	call DoubleBattleLoadIcons
@@ -32,6 +32,16 @@ IF CUSTOM_PARTY_ICONS
 	call DoubleBattleGetResult
 	and a
 	jp nz, .finished
+	; Replacements enter between rounds, never in the middle of an attack.
+	call DoubleBattleReplaceFainted
+	and a
+	jr z, .ready
+	call DoubleBattleLoadIcons
+	call DoubleBattleDrawField
+	call DoubleBattleShowReplacement
+	jp c, .exit
+.ready
+	call DoubleBattleClearChoices
 	call DoubleBattleDrawField
 	xor a
 	ld [wDoubleActor], a
@@ -39,7 +49,7 @@ IF CUSTOM_PARTY_ICONS
 	ld a, [wDoubleActor]
 	call DoubleBattleIsAlive
 	jr z, .nextPlayer
-	call DoubleBattleChooseMove
+	call DoubleBattleChooseAction
 	jr nc, .nextPlayer
 	; B on the second battler returns to the first choice if still alive.
 	ld a, [wDoubleActor]
@@ -67,6 +77,9 @@ IF CUSTOM_PARTY_ICONS
 	jr z, .round
 	ld [wDoubleActor], a
 	call DoubleBattleResolveMove
+	ld a, [wDoubleMove]
+	cp DOUBLE_ACTION_SWITCH
+	call z, DoubleBattleLoadIcons
 	call DoubleBattleDrawField
 	call DoubleBattleShowAction
 	jp c, .exit
@@ -129,7 +142,7 @@ DoubleBattleInitPP:
 	ld hl, wDoubleInitSlot
 	inc [hl]
 	ld a, [hl]
-	cp DOUBLE_BATTLER_COUNT
+	cp DOUBLE_ROSTER_COUNT
 	jr c, .mon
 	ret
 
@@ -242,11 +255,19 @@ DoubleBattleGetResult:
 	or [hl]
 	inc hl
 	or [hl]
+	ld hl, wDoubleBattlers + DOUBLE_PLAYER_RESERVE * DOUBLE_MON_SIZE + DOUBLE_MON_HP
+	or [hl]
+	inc hl
+	or [hl]
 	ld b, a
 	ld hl, wDoubleBattlers + 2 * DOUBLE_MON_SIZE + DOUBLE_MON_HP
 	ld a, [hli]
 	or [hl]
 	ld hl, wDoubleBattlers + 3 * DOUBLE_MON_SIZE + DOUBLE_MON_HP
+	or [hl]
+	inc hl
+	or [hl]
+	ld hl, wDoubleBattlers + DOUBLE_FOE_RESERVE * DOUBLE_MON_SIZE + DOUBLE_MON_HP
 	or [hl]
 	inc hl
 	or [hl]
@@ -281,10 +302,18 @@ DoubleBattleResetActions:
 DoubleBattleChooseEnemyMoves:
 	ld a, 2
 	ld [wDoubleActor], a
+	; Exercise voluntary enemy switching every fourth round, if the
+	; left active foe is low on HP and a reserve is available.
+	call DoubleBattleEnemyShouldSwitch
+	jr nz, .leftAttack
+	call DoubleBattleQueueSwitch
+	jr nc, .right
+.leftAttack
 	xor a
 	ld [wDoubleTarget], a
 	call DoubleBattleChooseRotatingMove
 	call DoubleBattleStoreChoice
+.right
 	ld a, 3
 	ld [wDoubleActor], a
 	ld a, 1
@@ -372,8 +401,9 @@ DoubleBattleFindNextActor:
 	ret
 
 DoubleBattleMovePriorities:
-	db 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
-ASSERT @ - DoubleBattleMovePriorities == DOUBLE_MOVE_DATA_COUNT
+	db 0, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
+	db 2 ; voluntary switch precedes all existing attacks
+ASSERT @ - DoubleBattleMovePriorities == DOUBLE_ACTION_COUNT
 
 DoubleBattleResolveMove:
 	ld a, [wDoubleActor]
@@ -385,6 +415,17 @@ DoubleBattleResolveMove:
 	ld a, [hli]
 	ld [wDoubleTarget], a
 	ld [hl], 1 ; acted, even if target has already fainted
+	ld a, [wDoubleMove]
+	cp DOUBLE_ACTION_SWITCH
+	jr nz, .attack
+	xor a
+	ld [wDoubleMissCount], a
+	call DoubleBattleSwapReserve
+	ret nc
+	ld a, 1
+	ld [wDoubleMissCount], a
+	ret
+.attack
 	; Spend PP only when the chosen battler actually gets its turn.
 	ld a, [wDoubleActor]
 	call DoubleBattleGetMon
@@ -526,6 +567,7 @@ DoubleBattleApplyDamage:
 	ld [hl], a
 	ret
 
+INCLUDE "engine/battle/double_battle_switch.asm"
 INCLUDE "engine/battle/double_battle_damage.asm"
 INCLUDE "engine/battle/double_battle_ui.asm"
 ENDC

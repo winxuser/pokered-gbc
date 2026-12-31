@@ -8,6 +8,8 @@ DEF CUSTOM_PARTY_ICONS EQU 1
 ENDC
 INCLUDE "constants/double_battle_constants.asm"
 DEF NORMAL EQU 0
+DEF FLYING EQU 2
+DEF GUST EQU 16
 DEF FIRE EQU 20
 DEF WATER EQU 21
 DEF GRASS EQU 22
@@ -104,16 +106,39 @@ CopyData:
 DisableLCD: ret
 EnableLCD: ret
 DelayFrame: ret
-Joypad: ret
+; Scripted button presses for linked menu tests.
+Joypad:
+ ld a, [$c481]
+ ld e, a
+ ld d, 0
+ ld hl, $c482
+ add hl, de
+ ld a, [hl]
+ ldh [hJoyPressed], a
+ ld hl, $c481
+ inc [hl]
+ ret
 PlaceString: ret
 PrintNumber: ret
 ClearScreenArea: ret
 SECTION "Test icon loader", ROMX, BANK[$2f]
-LoadCustomPartyIcon: ret
+; Record the actual species loaded into each active icon slot.
+LoadCustomPartyIcon:
+ push af
+ ldh a, [hPartyMonIndex]
+ ld e, a
+ ld d, 0
+ ld hl, $c4a0
+ add hl, de
+ pop af
+ ld [hl], a
+ ret
 Moves:
 	ds 9 * 6, 0
 	db 10, 0, 40, 0, 255, 35
-	ds 11 * 6, 0
+	ds 5 * 6, 0
+	db 16, 0, 40, 0, 255, 35
+	ds 5 * 6, 0
 	db 22, 0, 35, 22, 255, 10
 	ds 10 * 6, 0
 	db 33, 0, 35, 0, 242, 35
