@@ -77,7 +77,11 @@ MACRO farcall
  ld hl, \1
  call Bankswitch
 ENDM
+IF DEF(DOUBLE_TEST_BANK1_STATE)
+SECTION "Test memory", WRAM0[$d400]
+ELSE
 SECTION "Test memory", WRAM0[$c500]
+ENDC
 INCLUDE "ram/double_battle_state.asm"
 SECTION "Test routines", ROM0
 AddNTimes:

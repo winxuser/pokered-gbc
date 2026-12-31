@@ -1,7 +1,8 @@
 ; The debug double-battle arena does not use the other arms of this union.
 ; Move this state to dedicated banked WRAM before enabling story battles.
 wDoubleBattleState::
-wDoubleBattlers:: ds DOUBLE_MON_SIZE * DOUBLE_ROSTER_COUNT
+wDoubleBattlers:: ds DOUBLE_MON_SIZE * DOUBLE_BATTLER_COUNT
+wDoubleReserveBuffer:: ds DOUBLE_MON_SIZE
 wDoubleActor:: db
 wDoubleScan:: db
 wDoubleBest:: db
@@ -30,6 +31,11 @@ wDoubleSecondType:: db
 wDoubleMissCount:: db
 wDoubleRound:: db
 wDoubleReplaced:: db
+wDoubleReserveSlot:: db
+wDoubleBenchChoice:: db
+wDoubleBenchRow:: db
+wDoubleForced:: db
+wDoubleInteractive:: db
 wDoubleBattleStateEnd::
 ASSERT wDoubleBattleStateEnd - wDoubleBattleState <= 180
 

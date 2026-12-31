@@ -161,19 +161,6 @@ DoubleBattleChooseAction:
 	ld bc, 10
 	call AddNTimes
 	ld [hl], '▶'
-	ld a, [wDoubleActor]
-	call DoubleBattleReserveSlot
-	call DoubleBattleGetName
-	hlcoord 0, 14
-	call PlaceString
-	ld a, [wDoubleActor]
-	call DoubleBattleReserveSlot
-	call DoubleBattleGetMon
-	inc hl
-	ld d, h
-	ld e, l
-	hlcoord 10, 14
-	call DoubleBattlePrintHP
 	call DoubleBattleCanSwitch
 	ld de, .unavailable
 	jr z, .status
@@ -205,6 +192,10 @@ DoubleBattleChooseAction:
 	and a
 	ret
 .chooseSwitch
+	call DoubleBattleCanSwitch
+	jr z, .input
+	call DoubleBattleChooseReserve
+	jp c, DoubleBattleChooseAction
 	call DoubleBattleQueueSwitch
 	jr c, .input
 	and a
@@ -217,11 +208,13 @@ DoubleBattleChooseAction:
 .switch
 	db "POKéMON@"
 .available
-	db "RESERVE READY@"
+	db "CHOOSE A RESERVE@"
 .unavailable
-	db "RESERVE UNAVAILABLE@"
+	db "NO RESERVES READY@"
 .controls
 	db "A:SELECT  B:BACK@"
+
+INCLUDE "engine/battle/double_battle_party_ui.asm"
 
 DoubleBattleChooseMove:
 	call DoubleBattleMarkActor
@@ -581,6 +574,18 @@ DoubleBattleNamePointers:
 	dw .geodude
 	db 16
 	dw .pidgey
+	db 39
+	dw .jigglypuff
+	db 27
+	dw .sandshrew
+	db 43
+	dw .oddish
+	db 37
+	dw .vulpix
+	db 72
+	dw .tentacool
+	db 19
+	dw .rattata
 	db 0
 .pikachu: db "PIKACHU@"
 .bulbasaur: db "BULBASAUR@"
@@ -588,6 +593,12 @@ DoubleBattleNamePointers:
 .squirtle: db "SQUIRTLE@"
 .geodude: db "GEODUDE@"
 .pidgey: db "PIDGEY@"
+.jigglypuff: db "JIGGLYPUFF@"
+.sandshrew: db "SANDSHREW@"
+.oddish: db "ODDISH@"
+.vulpix: db "VULPIX@"
+.tentacool: db "TENTACOOL@"
+.rattata: db "RATTATA@"
 
 DoubleBattleMovePointers:
 	dw DoubleBattleTackle, DoubleBattleQuickAttack

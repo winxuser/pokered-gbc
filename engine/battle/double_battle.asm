@@ -25,10 +25,7 @@ IF CUSTOM_PARTY_ICONS
 	ld bc, wDoubleBattleStateEnd - wDoubleBattleState
 	xor a
 	call FillMemory
-	ld hl, DoubleBattleTestParty
-	ld de, wDoubleBattlers
-	ld bc, DOUBLE_MON_SIZE * DOUBLE_ROSTER_COUNT
-	call CopyData
+	call DoubleBattleInitRoster
 	call DoubleBattleInitPP
 	call DoubleBattleLoadIcons
 .round
@@ -36,11 +33,10 @@ IF CUSTOM_PARTY_ICONS
 	and a
 	jp nz, .finished
 	; Replacements enter between rounds, never in the middle of an attack.
-	call DoubleBattleReplaceFainted
+	call DoubleBattleReplaceFaintedInteractive
+	jp c, .exit
 	and a
 	jr z, .ready
-	call DoubleBattleLoadIcons
-	call DoubleBattleDrawField
 	call DoubleBattleShowReplacement
 	jp c, .exit
 .ready
@@ -137,6 +133,9 @@ DoubleBattleInitPP:
 	add hl, de
 	ld a, [wDoubleMoveData + 5]
 	ld [hl], a
+	ld a, [wDoubleInitSlot]
+	cp DOUBLE_BATTLER_COUNT
+	call nc, DoubleBattleWriteReserve
 	ld hl, wDoubleInitMove
 	inc [hl]
 	ld a, [hl]
@@ -235,8 +234,11 @@ DoubleBattleFirstUsableMove:
 	ld a, DOUBLE_NO_BATTLER
 	ret
 
-; A = valid battler slot, HL = record. Clobbers A/BC.
+; A = roster slot, HL = active record or staged reserve record.
+; A/BC/DE may be clobbered. Reserve writes must explicitly flush the buffer.
 DoubleBattleGetMon:
+	cp DOUBLE_BATTLER_COUNT
+	jp nc, DoubleBattleReadReserve
 	ld hl, wDoubleBattlers
 	ld bc, DOUBLE_MON_SIZE
 	jp AddNTimes
@@ -251,29 +253,12 @@ DoubleBattleIsAlive:
 
 ; A = result code. Check only after a complete action, not each spread hit.
 DoubleBattleGetResult:
-	ld hl, wDoubleBattlers + DOUBLE_MON_HP
-	ld a, [hli]
-	or [hl]
-	ld hl, wDoubleBattlers + DOUBLE_MON_SIZE + DOUBLE_MON_HP
-	or [hl]
-	inc hl
-	or [hl]
-	ld hl, wDoubleBattlers + DOUBLE_PLAYER_RESERVE * DOUBLE_MON_SIZE + DOUBLE_MON_HP
-	or [hl]
-	inc hl
-	or [hl]
-	ld b, a
-	ld hl, wDoubleBattlers + 2 * DOUBLE_MON_SIZE + DOUBLE_MON_HP
-	ld a, [hli]
-	or [hl]
-	ld hl, wDoubleBattlers + 3 * DOUBLE_MON_SIZE + DOUBLE_MON_HP
-	or [hl]
-	inc hl
-	or [hl]
-	ld hl, wDoubleBattlers + DOUBLE_FOE_RESERVE * DOUBLE_MON_SIZE + DOUBLE_MON_HP
-	or [hl]
-	inc hl
-	or [hl]
+	xor a
+	call DoubleBattleSideHasLiving
+	push af
+	ld a, 2
+	call DoubleBattleSideHasLiving
+	pop bc
 	jr nz, .foeAlive
 	ld a, b
 	and a
@@ -286,6 +271,32 @@ DoubleBattleGetResult:
 	and a
 	ld a, DOUBLE_RESULT_LOSS
 	ret z
+	xor a
+	ret
+
+; A = first active slot (0 or 2). NZ if any of its six roster mons live.
+DoubleBattleSideHasLiving:
+	push af
+	call DoubleBattleIsAlive
+	pop bc
+	ret nz
+	ld a, b
+	inc a
+	push af
+	call DoubleBattleIsAlive
+	pop bc
+	ret nz
+	ld a, b
+	call DoubleBattleReserveSlot
+.loop
+	push af
+	call DoubleBattleIsAlive
+	pop bc
+	ret nz
+	ld a, b
+	add 2
+	cp DOUBLE_ROSTER_COUNT
+	jr c, .loop
 	xor a
 	ret
 
@@ -309,6 +320,8 @@ DoubleBattleChooseEnemyMoves:
 	; left active foe is low on HP and a reserve is available.
 	call DoubleBattleEnemyShouldSwitch
 	jr nz, .leftAttack
+	call DoubleBattleFindReserve
+	jr z, .leftAttack
 	call DoubleBattleQueueSwitch
 	jr nc, .right
 .leftAttack
@@ -423,6 +436,7 @@ DoubleBattleResolveMove:
 	jr nz, .attack
 	xor a
 	ld [wDoubleMissCount], a
+	ld a, [wDoubleTarget]
 	call DoubleBattleSwapReserve
 	ret nc
 	ld a, 1
@@ -570,6 +584,7 @@ DoubleBattleApplyDamage:
 	ld [hl], a
 	ret
 
+INCLUDE "engine/battle/double_battle_roster.asm"
 INCLUDE "engine/battle/double_battle_switch.asm"
 INCLUDE "engine/battle/double_battle_damage.asm"
 INCLUDE "engine/battle/double_battle_ui.asm"

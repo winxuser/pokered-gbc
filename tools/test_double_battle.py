@@ -22,9 +22,10 @@ with tempfile.TemporaryDirectory() as tmp:
     def build(name, flags=()):
         obj, rom_path, sym_path = [work / (name + ext) for ext in (".o", ".gb", ".sym")]
         subprocess.run([executable("rgbasm"), "-Weverything", *flags, "-o", str(obj), "tests/double_battle/harness.asm"], cwd=root, check=True)
-        subprocess.run([executable("rgblink"), "-n", str(sym_path), "-o", str(rom_path), str(obj)], cwd=root, check=True)
+        subprocess.run([executable("rgblink"), "-d", "-n", str(sym_path), "-o", str(rom_path), str(obj)], cwd=root, check=True)
         return rom_path.read_bytes(), sym_path.read_text()
     rom, symbol_text = build("double")
+    bank1_rom, bank1_symbols = build("bank1_state", ("-D", "DOUBLE_TEST_BANK1_STATE"))
     build("no_icons", ("-D", "DOUBLE_TEST_NO_ICONS"))
     build("release", ("-D", "DOUBLE_TEST_NO_DEBUG"))
 symbols = {s.split()[1]: int(s.split()[0].split(":")[1], 16)
@@ -34,20 +35,26 @@ class CPU:
  def __init__(self):
   self.mem=bytearray(65536);self.mem[:0x4000]=rom[:0x4000];self.mem[0x4000:0x8000]=rom[0x2f*0x4000:0x30*0x4000]
   self.r=[0]*8;self.f=0;self.sp=0xe000;self.pc=0
+  self.bank3=bytearray(4096)
+ def read8(self,addr):
+  return self.bank3[addr-0xd000] if 0xd000<=addr<0xe000 and self.mem[0xff70]&7==3 else self.mem[addr]
+ def write8(self,addr,val):
+  if 0xd000<=addr<0xe000 and self.mem[0xff70]&7==3:self.bank3[addr-0xd000]=val
+  else:self.mem[addr]=val
  def rr(self,i):return self.sp if i==3 else (self.r[i*2]<<8)|self.r[i*2+1]
  def setrr(self,i,v):
   v&=65535
   if i==3:self.sp=v
   else:self.r[i*2]=v>>8;self.r[i*2+1]=v&255
- def get(self,i):return self.mem[self.rr(2)] if i==6 else self.r[i]
+ def get(self,i):return self.read8(self.rr(2)) if i==6 else self.r[i]
  def put(self,i,v):
   v&=255
-  if i==6:self.mem[self.rr(2)]=v
+  if i==6:self.write8(self.rr(2),v)
   else:self.r[i]=v
  def fetch(self):v=self.mem[self.pc];self.pc=(self.pc+1)&65535;return v
  def word(self):return self.fetch()|(self.fetch()<<8)
- def push(self,v):self.sp-=2;self.mem[self.sp:self.sp+2]=v.to_bytes(2,'little')
- def pop(self):v=int.from_bytes(self.mem[self.sp:self.sp+2],'little');self.sp+=2;return v
+ def push(self,v):self.sp-=2;self.write8(self.sp,v&255);self.write8(self.sp+1,v>>8)
+ def pop(self):v=self.read8(self.sp)|(self.read8(self.sp+1)<<8);self.sp+=2;return v
  def cond(self,i):return [not self.f&Z,bool(self.f&Z),not self.f&C,bool(self.f&C)][i]
  def alu(self,i,b):
   a=self.r[7];carry=bool(self.f&C)
@@ -72,12 +79,12 @@ class CPU:
    i=(o>>3)&7;old=self.get(i);inc=o&7==4;v=(old+(1 if inc else -1))&255;self.put(i,v);self.f=(self.f&C)|(Z if v==0 else 0)|(0 if inc else N)|(H if (old&15)==(15 if inc else 0) else 0);return
   if o in (0x2a,0x3a,0x22,0x32):
    hl=self.rr(2)
-   if o&8:self.r[7]=self.mem[hl]
-   else:self.mem[hl]=self.r[7]
+   if o&8:self.r[7]=self.read8(hl)
+   else:self.write8(hl,self.r[7])
    self.setrr(2,hl+(1 if o<0x30 else -1));return
-  if o==0x1a:self.r[7]=self.mem[self.rr(1)];return
+  if o==0x1a:self.r[7]=self.read8(self.rr(1));return
   if o==0x37:self.f=(self.f&Z)|C;return
-  if o==0x12:self.mem[self.rr(1)]=self.r[7];return
+  if o==0x12:self.write8(self.rr(1),self.r[7]);return
   if o&0xcf in (0xc5,0xc1):
    i=(o>>4)&3
    if o&0xcf==0xc5:self.push((self.r[7]<<8)|self.f if i==3 else self.rr(i))
@@ -119,14 +126,18 @@ class CPU:
    self.step()
   raise RuntimeError('timeout '+name)
  def set(self,name,value):self.mem[symbols[name]]=value
+ def record_location(self,i):
+  return (self.mem,symbols['wDoubleBattlers']+i*24) if i<4 else (self.bank3,(i-4)*24)
+ def record(self,i):
+  m,p=self.record_location(i)
+  return bytes(m[p:p+24])
  def setmon(self,i,hp,speed,move,target,acted=0,atk=50,defense=40,special=45,types=(0,0),pp=30):
-  p=symbols['wDoubleBattlers']+i*24
-  self.mem[p:p+24]=bytes([i+1,hp>>8,hp&255,hp>>8,hp&255,speed>>8,speed&255,move,target,acted,atk,defense,special,*types,move,0,1,2,pp,30,30,30,0])
+  m,p=self.record_location(i)
+  m[p:p+24]=bytes([i+1,hp>>8,hp&255,hp>>8,hp&255,speed>>8,speed&255,move,target,acted,atk,defense,special,*types,move,0,1,2,pp,30,30,30,0])
  def hp(self,i):
-  p=symbols['wDoubleBattlers']+i*24+1
-  return int.from_bytes(self.mem[p:p+2],'big')
+  return int.from_bytes(self.record(i)[1:3],'big')
  def pp(self,i):
-  return self.mem[symbols['wDoubleBattlers']+i*24+19]
+  return self.record(i)[19]
 
 # Independent integer damage reference; exercise canonical move descriptor mapping.
 powers=[35,40,75,100,95,35,40,40,60,85,55,65,40,50]
@@ -184,12 +195,16 @@ print('PASS: 1,000 linked-code cases for priority, speed, stat damage, STAB, typ
 # Real initial PP, independent depletion, and automatic fallback when empty.
 cpu=CPU()
 p=symbols['wDoubleBattlers'];q=symbols['DoubleBattleTestParty']
-cpu.mem[p:p+144]=cpu.mem[q:q+144]
+cpu.run('DoubleBattleInitRoster')
 cpu.run('DoubleBattleInitPP')
 assert list(cpu.mem[p+19:p+23])==[15,30,20,15]
 assert list(cpu.mem[p+24+19:p+24+23])==[10,25,15,35]
-assert list(cpu.mem[p+4*24+19:p+4*24+23])==[10,10,35,15]
-assert list(cpu.mem[p+5*24+19:p+5*24+23])==[35,30,35,20]
+assert list(cpu.record(4)[19:23])==[10,10,35,15]
+assert list(cpu.record(5)[19:23])==[35,30,35,20]
+assert list(cpu.record(10)[19:23])==[25,20,15,20]
+assert cpu.mem[0xff70]==0
+assert [cpu.record(i)[0] for i in range(12)]==[25,1,4,7,74,16,39,27,43,37,72,19]
+assert cpu.mem[0xd000:0xd0c0]==bytes(192) # bank 1 untouched
 cpu.set('wDoubleActor',0)
 cpu.mem[p+19:p+23]=bytes([0,0,2,0])
 assert cpu.run('DoubleBattleFirstUsableMove')==2
@@ -203,7 +218,7 @@ assert list(cpu.mem[p+19:p+23])==[0]*4 and cpu.hp(2)<72
 print('PASS: independent starting PP, depleted-slot handling and Struggle fallback')
 # The opposing move choices rotate and preserve their independent targets.
 cpu=CPU()
-cpu.mem[p:p+144]=cpu.mem[q:q+144]
+cpu.run('DoubleBattleInitRoster')
 cpu.run('DoubleBattleInitPP')
 for turn in range(4):
  cpu.set('wDoubleRound',turn)
@@ -214,88 +229,102 @@ for turn in range(4):
 print('PASS: distinct opposing movesets and rotating action choices')
 
 
-# Switch and replacement engine: randomized six-record fixtures. Check
-# exact swap of the entire record, except for the incoming acted flag.
-for i in range(250):
+# Switches exercise every reserve index, two separate claims per side,
+# full record swaps, retained bank-1 memory, and bench isolation.
+for i in range(400):
  cpu=CPU()
- for j in range(6):
+ for j in range(12):
   cpu.setmon(j,random.randrange(1,300),random.randrange(1,500),random.randrange(13),random.randrange(4),random.randrange(2),pp=random.randrange(41))
  actor=random.randrange(4)
- reserve=4+actor//2
- # Configure partner's intent to a non-switch action.
+ reserve=4+actor//2+2*random.randrange(4)
  cpu.set('wDoubleActor',actor)
- cpu.run('DoubleBattleQueueSwitch')
- assert not cpu.f&C
- assert cpu.mem[p+actor*24+7]==15
- # No partner may claim the same reserve in the same command phase.
+ cpu.run('DoubleBattleQueueSwitch',reserve)
+ assert not cpu.f&C and cpu.record(actor)[7:9]==bytes([15,reserve])
  if actor%2==0:
   cpu.set('wDoubleActor',actor+1)
-  cpu.run('DoubleBattleQueueSwitch')
+  cpu.run('DoubleBattleQueueSwitch',reserve)
   assert cpu.f&C
+  other=4+actor//2+2*((reserve//2+1)%4)
+  assert other!=reserve
+  cpu.run('DoubleBattleQueueSwitch',other)
+  assert not cpu.f&C and cpu.record(actor+1)[8]==other
   cpu.set('wDoubleActor',actor)
- # Switch beats even a faster Quick Attack, and the reserve cannot act.
  cpu.run('DoubleBattleResetActions')
  for j in range(4):
   if j!=actor:cpu.mem[p+j*24+7]=1
  assert cpu.run('DoubleBattleFindNextActor')==actor
- before=[bytes(cpu.mem[p+j*24:p+(j+1)*24]) for j in range(6)]
+ before=[cpu.record(j) for j in range(12)]
  cpu.run('DoubleBattleResolveMove')
  incoming=bytearray(before[reserve]);incoming[9]=1
  outgoing=bytearray(before[actor]);outgoing[9]=1
- assert cpu.mem[p+actor*24:p+(actor+1)*24]==incoming
- assert cpu.mem[p+reserve*24:p+(reserve+1)*24]==outgoing
- assert all(cpu.mem[p+j*24:p+(j+1)*24]==before[j] for j in range(6) if j not in (actor,reserve))
+ assert cpu.record(actor)==incoming and cpu.record(reserve)==outgoing
+ assert all(cpu.record(j)==before[j] for j in range(12) if j not in (actor,reserve))
  assert cpu.run('DoubleBattleFindNextActor')!=actor
- # The next attack targets the newly arrived occupant, never the bench.
  opponent=(actor^2)&2
  cpu.set('wDoubleActor',opponent)
  cpu.mem[p+opponent*24+8]=actor
- oldbench=cpu.hp(reserve)
+ oldbench=cpu.record(reserve)
  cpu.run('DoubleBattleResolveMove')
- assert cpu.hp(reserve)==oldbench
-print('PASS: 250 randomized switches, priority, full record persistence, duplicate claim prevention and bench isolation')
+ assert cpu.record(reserve)==oldbench and cpu.mem[0xff70]==0
+ assert cpu.mem[0xd000:0xd0c0]==bytes(192)
+print('PASS: 400 randomized twelve-record switches, separate claims, bank isolation and record persistence')
 
-# Invalid, fainted, or exhausted reserves cannot be voluntarily selected.
+# Two simultaneous switches on one side use different bench positions.
 cpu=CPU()
-cpu.setmon(0,0,100,0,2)
-cpu.setmon(4,80,100,0,2)
-cpu.set('wDoubleActor',0)
-cpu.run('DoubleBattleQueueSwitch')
+cpu.run('DoubleBattleInitRoster')
+cpu.run('DoubleBattleInitPP')
+for actor,reserve in [(0,8),(1,10)]:
+ cpu.set('wDoubleActor',actor);cpu.run('DoubleBattleQueueSwitch',reserve)
+ assert not cpu.f&C
+cpu.run('DoubleBattleResetActions')
+for _ in range(2):
+ actor=cpu.run('DoubleBattleFindNextActor')
+ assert actor in (0,1)
+ cpu.set('wDoubleActor',actor);cpu.run('DoubleBattleResolveMove')
+assert cpu.record(0)[0]==43 and cpu.record(1)[0]==72
+assert cpu.record(8)[0]==25 and cpu.record(10)[0]==1
+
+# Invalid, fainted, enemy-side, or exhausted reserves cannot be selected.
+cpu=CPU()
+cpu.setmon(0,0,100,0,2);cpu.setmon(4,80,100,0,2)
+cpu.set('wDoubleActor',0);cpu.run('DoubleBattleQueueSwitch',4)
 assert cpu.f&C
-cpu.setmon(0,80,100,0,2)
-cpu.setmon(4,0,100,0,2)
-cpu.run('DoubleBattleQueueSwitch')
-assert cpu.f&C
-cpu.set('wDoubleActor',4)
-cpu.run('DoubleBattleSwapReserve')
+cpu.setmon(0,80,100,0,2);cpu.setmon(4,0,100,0,2);cpu.setmon(5,80,100,0,2)
+for slot in (4,5,2,12,255):
+ cpu.run('DoubleBattleQueueSwitch',slot)
+ assert cpu.f&C
+cpu.set('wDoubleActor',4);cpu.run('DoubleBattleSwapReserve',5)
 assert cpu.f&C
 
-# Exhaustive patterns: all 64 living/fainted combinations. Replace only
-# the lowest vacant active slot on each side, and check outcome from roster.
-for mask in range(64):
+# All 4,096 living/fainted combinations; complete-roster outcomes and
+# the first healthy reserve per vacancy, never recycling a fainted mon.
+left_slots=(0,1,4,6,8,10);right_slots=(2,3,5,7,9,11)
+for mask in range(4096):
  cpu=CPU()
- hp=[(80+j) if mask&(1<<j) else 0 for j in range(6)]
- for j in range(6):cpu.setmon(j,hp[j],100,0,2)
- left=any(hp[j] for j in (0,1,4));right=any(hp[j] for j in (2,3,5))
+ hp=[(80+j) if mask&(1<<j) else 0 for j in range(12)]
+ for j in range(12):cpu.setmon(j,hp[j],100,0,2)
+ left=any(hp[j] for j in left_slots);right=any(hp[j] for j in right_slots)
  result=0 if left and right else 1 if left else 2 if right else 3
- assert cpu.run('DoubleBattleGetResult')==result
+ assert cpu.run('DoubleBattleGetResult')==result,(mask,result)
  expected=hp.copy();replaced=0
  for slot in range(4):
-  reserve=4+slot//2
-  if not expected[slot] and expected[reserve]:
+  if expected[slot]:continue
+  reserve=next((r for r in range(4+slot//2,12,2) if expected[r]),None)
+  if reserve is not None:
    expected[slot],expected[reserve]=expected[reserve],expected[slot]
    replaced+=1
- assert cpu.run('DoubleBattleReplaceFainted')==replaced
- assert [cpu.hp(j) for j in range(6)]==expected
+ assert cpu.run('DoubleBattleReplaceFainted')==replaced,(mask,replaced)
+ assert [cpu.hp(j) for j in range(12)]==expected
  assert cpu.run('DoubleBattleGetResult')==result
  assert cpu.run('DoubleBattleReplaceFainted')==0
-print('PASS: all 64 alive/fainted patterns, between-round replacements and complete-roster results')
+ assert cpu.mem[0xff70]==0
+print('PASS: all 4,096 alive/fainted patterns, between-round replacements and six-member outcomes')
 
 # Names follow the actual dex in active and reserve records after swapping.
 cpu=CPU()
-cpu.mem[p:p+144]=cpu.mem[q:q+144]
+cpu.run('DoubleBattleInitRoster')
 cpu.set('wDoubleActor',0)
-cpu.run('DoubleBattleQueueSwitch')
+cpu.run('DoubleBattleQueueSwitch',4)
 cpu.run('DoubleBattleResolveMove')
 cpu.run('DoubleBattleGetName',0)
 name=cpu.rr(1)
@@ -303,7 +332,7 @@ assert name==symbols['DoubleBattleNamePointers.geodude']
 cpu.run('DoubleBattleGetName',4)
 assert cpu.rr(1)==symbols['DoubleBattleNamePointers.pikachu']
 # The deterministic opponent should switch when its HP is low.
-cpu.mem[p:p+144]=cpu.mem[q:q+144]
+cpu.run('DoubleBattleInitRoster')
 cpu.mem[p+2*24+2]=10
 cpu.set('wDoubleRound',3)
 cpu.run('DoubleBattleChooseEnemyMoves')
@@ -314,7 +343,7 @@ print('PASS: dynamic species labels and enemy low-HP switching')
 # but the selection/backtracking/input routines are the real linked code.
 def setup_commands():
  cpu=CPU()
- cpu.mem[p:p+144]=cpu.mem[q:q+144]
+ cpu.run('DoubleBattleInitRoster')
  cpu.run('DoubleBattleInitPP')
  cpu.run('DoubleBattleClearChoices')
  cpu.set('wDoubleActor',0)
@@ -327,22 +356,40 @@ def input_script(cpu,keys):
  assert cpu.mem[0xc481]==len(keys)
 
 cpu=setup_commands()
-input_script(cpu,[128,1]) # down to Switch, A
-assert cpu.mem[p+7]==15 and not cpu.f&C
+input_script(cpu,[128,1,1]) # Pokémon, open reserve list, confirm first
+assert cpu.record(0)[7:9]==bytes([15,4]) and not cpu.f&C
 cpu.set('wDoubleActor',1)
-input_script(cpu,[128,1,2]) # reserve is claimed, B returns
-assert cpu.f&C and cpu.mem[p+24+7]!=15
+input_script(cpu,[128,1,1,128,1]) # first reserve blocked, choose second
+assert not cpu.f&C and cpu.record(1)[7:9]==bytes([15,6])
 cpu.set('wDoubleActor',0)
 cpu.run('DoubleBattleResolveMove')
 cpu.run('DoubleBattleLoadIcons')
 assert list(cpu.mem[0xc4a0:0xc4a4])==[74,1,4,7]
 cpu=setup_commands()
-input_script(cpu,[1,2,128,1]) # Fight, back, Switch
-assert not cpu.f&C and cpu.mem[p+7]==15
+input_script(cpu,[1,2,128,1,2,128,1,64,1]) # back from moves, back from party, wrap to last
+assert not cpu.f&C and cpu.record(0)[7:9]==bytes([15,10])
 cpu=setup_commands()
 input_script(cpu,[1,1,16,1]) # Fight, move, right target, confirm
-assert not cpu.f&C and cpu.mem[p+7]==4 and cpu.mem[p+8]==3
-print('PASS: scripted Fight/Switch menus, B navigation, blocked duplicate and reloaded species icons')
+assert not cpu.f&C and cpu.record(0)[7:9]==bytes([4,3])
+# Forced player replacements use actual selectable menu even with two
+# simultaneous KOs. Opponent replaces automatically.
+cpu=setup_commands()
+for j in (0,1,2):
+ cpu.mem[p+j*24+1:p+j*24+3]=bytes(2)
+# choose last healthy reserve for left, second reserve for right
+keys=[64,1,128,1]
+cpu.mem[0xc481]=0;cpu.mem[0xc482:0xc482+len(keys)]=bytes(keys)
+assert cpu.run('DoubleBattleReplaceFaintedInteractive')==3
+assert not cpu.f&C and cpu.mem[0xc481]==len(keys)
+assert [cpu.record(j)[0] for j in range(4)]==[72,39,16,7]
+assert all(cpu.hp(j)>0 for j in range(4))
+assert list(cpu.mem[0xc4a0:0xc4a4])==[72,39,16,7]
+cpu=setup_commands()
+cpu.mem[p+1:p+3]=bytes(2)
+cpu.mem[0xc482]=2
+cpu.run('DoubleBattleReplaceFaintedInteractive')
+assert cpu.f&C and cpu.hp(0)==0 and cpu.mem[symbols['wDoubleForced']]==0
+print('PASS: four-reserve menus, duplicate rejection, cursor wrap, forced choices and refreshed icons')
 
 # Forced miss consumes PP, but not HP. A full-accuracy attack still hits.
 cpu=CPU()
@@ -443,4 +490,20 @@ cpu.setmon(1, 0, 100, 0, 0)
 cpu.run("DoubleBattleDrawIcons")
 assert list(cpu.mem[0xc110:0xc120:4]) == [0]*4
 print("PASS: two frames, four icon positions, separate OBJ palettes, faint hiding")
+# The actual game's -d link can place the old union in the banked address
+# range. Exercise the exact reserve byte-copy code with the whole union
+# relocated to bank 1, to make sure no access accidentally hits bank 3.
+rom, symbol_text = bank1_rom, bank1_symbols
+symbols = {line.split()[1]: int(line.split()[0].split(":")[1], 16)
+           for line in symbol_text.splitlines() if line and not line.startswith(";")}
+cpu=CPU()
+cpu.run('DoubleBattleInitRoster')
+cpu.run('DoubleBattleInitPP')
+assert cpu.record(10)[0]==72 and cpu.record(10)[19]==25
+cpu.set('wDoubleActor',1)
+cpu.run('DoubleBattleQueueSwitch',10)
+cpu.run('DoubleBattleResolveMove')
+assert cpu.record(1)[0]==72 and cpu.record(10)[0]==1
+assert cpu.mem[0xff70]==0 and cpu.bank3[0x400:0x4a1]==bytes(0xa1)
+print('PASS: relocated bank-1 arena state and isolated bank-3 storage under rgblink -d')
 print("PASS: debug without custom icons and ordinary release harness link")
