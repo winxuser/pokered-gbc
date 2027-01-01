@@ -30,17 +30,52 @@ DoubleBattleLoadIcons:
 	jp DoubleBattleDrawIcons
 
 DoubleBattleDrawIcons:
+	ld a, [wDoublePartyView]
+	and a
+	jp nz, DoubleBattleDrawPartyIcons
 	xor a
 	ld [wDoubleRenderSlot], a
 .loop
 	ld a, [wDoubleRenderSlot]
-	call DoubleBattleIsAlive
+	call DoubleBattleDisplayAlive
 	jr z, .hide
 	ld a, [wDoubleRenderSlot]
-	ld e, a ; palette index
+	ld e, a
+	ld b, $38 ; player left: screen y=40
+	ld c, $18 ; screen x=16
+	bit 1, e
+	jr z, .player
+	ld b, $10 ; foe left: screen y=0
+	ld c, $70 ; screen x=104
+.player
+	bit 0, e
+	jr z, .draw
+	ld a, b
+	add $10
+	ld b, a
+	ld a, c
+	add $20
+	ld c, a
+.draw
+	call DoubleBattleDrawIconAt
+	jr .next
+.hide
+	ld a, [wDoubleRenderSlot]
+	call DoubleBattleHideIcon
+.next
+	ld hl, wDoubleRenderSlot
+	inc [hl]
+	ld a, [hl]
+	cp DOUBLE_BATTLER_COUNT
+	jr c, .loop
+	ret
+
+; E = graphics/palette slot, B/C = hardware Y/X coordinate.
+DoubleBattleDrawIconAt:
+	ld a, e
 	add a
 	add a
-	add $28 ; party icon tile range, four tiles per slot
+	add $28
 	ld d, a
 	ld a, [wDoubleFrameCounter]
 	bit 4, a
@@ -50,19 +85,9 @@ DoubleBattleDrawIcons:
 	ld d, a
 .firstFrame
 	ld a, e
-	swap a ; four OAM entries = 16 bytes per battler
+	swap a
 	ld l, a
 	ld h, HIGH(wShadowOAM)
-	ld b, $48 ; player, screen y=56
-	bit 1, e
-	jr z, .player
-	ld b, $20 ; opponent, screen y=16
-.player
-	ld c, $28 ; left, screen x=32
-	bit 0, e
-	jr z, .left
-	ld c, $78 ; right, screen x=112
-.left
 	call .write
 	ld a, c
 	add 8
@@ -78,28 +103,6 @@ DoubleBattleDrawIcons:
 	ld a, c
 	add 8
 	ld c, a
-	call .write
-	jr .next
-.hide
-	ld a, [wDoubleRenderSlot]
-	swap a
-	ld l, a
-	ld h, HIGH(wShadowOAM)
-	ld de, OBJ_SIZE
-	ld b, 4
-	xor a
-.hideLoop
-	ld [hl], a
-	add hl, de
-	dec b
-	jr nz, .hideLoop
-.next
-	ld hl, wDoubleRenderSlot
-	inc [hl]
-	ld a, [hl]
-	cp DOUBLE_BATTLER_COUNT
-	jr c, .loop
-	ret
 .write
 	ld a, b
 	ld [hli], a
@@ -110,6 +113,20 @@ DoubleBattleDrawIcons:
 	inc d
 	ld a, e
 	ld [hli], a
+	ret
+
+DoubleBattleHideIcon:
+	swap a
+	ld l, a
+	ld h, HIGH(wShadowOAM)
+	ld de, OBJ_SIZE
+	ld b, 4
+	xor a
+.loop
+	ld [hl], a
+	add hl, de
+	dec b
+	jr nz, .loop
 	ret
 
 DoubleBattleTickIcons:
@@ -136,7 +153,8 @@ INCLUDE "engine/battle/double_battle_hud.asm"
 DoubleBattleClearPanel:
 	hlcoord 0, 11
 	lb bc, 7, SCREEN_WIDTH
-	jp ClearScreenArea
+	call ClearScreenArea
+	jp DoubleBattleClearPanelPalettes
 
 ; Original arena command panel, distinct from the single-battle menu.
 ; Fight opens the four-move list; Switch queues the displayed reserve.
@@ -150,6 +168,19 @@ DoubleBattleChooseAction:
 	call DoubleBattleGetName
 	hlcoord 0, 11
 	call PlaceString
+	hlcoord 11, 11
+	ld de, .turn
+	call PlaceString
+	ld a, [wDoubleRound]
+	inc a
+	jr nz, .turnNumber
+	dec a
+.turnNumber
+	ld [wDoubleMenuSlot], a
+	ld de, wDoubleMenuSlot
+	hlcoord 16, 11
+	lb bc, 1, 3
+	call PrintNumber
 	hlcoord 2, 12
 	ld de, .fight
 	call PlaceString
@@ -161,15 +192,15 @@ DoubleBattleChooseAction:
 	ld bc, 10
 	call AddNTimes
 	ld [hl], '▶'
+	ld a, 7
+	ld b, 10
+	call DoubleBattleColorSceneSpan
 	call DoubleBattleCanSwitch
 	ld de, .unavailable
 	jr z, .status
 	ld de, .available
 .status
 	hlcoord 0, 15
-	call PlaceString
-	hlcoord 0, 17
-	ld de, .controls
 	call PlaceString
 .input
 	call DoubleBattleWaitInput
@@ -203,6 +234,8 @@ DoubleBattleChooseAction:
 .cancel
 	scf
 	ret
+.turn
+	db "TURN@"
 .fight
 	db "FIGHT@"
 .switch
@@ -211,8 +244,6 @@ DoubleBattleChooseAction:
 	db "CHOOSE A RESERVE@"
 .unavailable
 	db "NO RESERVES READY@"
-.controls
-	db "A:SELECT  B:BACK@"
 
 INCLUDE "engine/battle/double_battle_party_ui.asm"
 
@@ -235,57 +266,50 @@ DoubleBattleChooseMove:
 	hlcoord 0, 12
 	ld de, .struggle
 	call PlaceString
-	jr .controlsLine
+	hlcoord 0, 12
+	ld a, 7
+	ld b, SCREEN_WIDTH
+	call DoubleBattleColorSceneSpan
+	call DoubleBattleDrawMoveDetails
+	jr .input
 .moves
 	xor a
 	ld [wDoubleMenuSlot], a
 .drawMove
 	ld a, [wDoubleMenuSlot]
 	call DoubleBattleGetSelectedMove
-	call DoubleBattleGetMoveName
+	ld hl, DoubleBattleCompactMovePointers
+	call DoubleBattleGetTextPointer
 	push de
-	hlcoord 2, 12
 	ld a, [wDoubleMenuSlot]
-	ld bc, SCREEN_WIDTH
-	call AddNTimes
+	call DoubleBattleMoveGridCoord
+	inc hl
 	pop de
 	call PlaceString
-	ld a, [wDoubleMenuSlot]
-	call DoubleBattleGetPP
-	push hl
-	hlcoord 15, 12
-	ld a, [wDoubleMenuSlot]
-	ld bc, SCREEN_WIDTH
-	call AddNTimes
-	ld a, 'P'
-	ld [hli], a
-	ld [hli], a
-	pop de
-	lb bc, 1, 2
-	call PrintNumber
 	ld hl, wDoubleMenuSlot
 	inc [hl]
 	ld a, [hl]
 	cp DOUBLE_MOVE_COUNT
 	jr c, .drawMove
-	hlcoord 0, 12
 	ld a, [wDoubleChoice]
-	ld bc, SCREEN_WIDTH
-	call AddNTimes
+	call DoubleBattleMoveGridCoord
 	ld [hl], '▶'
-.controlsLine
-	hlcoord 0, 17
-	ld de, .controls
-	call PlaceString
+	ld a, 7
+	ld b, 10
+	call DoubleBattleColorSceneSpan
+	call DoubleBattleDrawMoveDetails
 .input
 	call DoubleBattleWaitInput
 	bit B_PAD_B, a
 	jr nz, .cancel
 	bit B_PAD_UP, a
-	jr nz, .up
+	jr nz, .vertical
 	bit B_PAD_DOWN, a
-	jr nz, .down
-	bit B_PAD_A, a
+	jr nz, .vertical
+	ld b, a
+	and PAD_LEFT | PAD_RIGHT
+	jr nz, .horizontal
+	bit B_PAD_A, b
 	jr z, .input
 	ld a, [wDoubleChoice]
 	cp DOUBLE_NO_BATTLER
@@ -314,20 +338,17 @@ DoubleBattleChooseMove:
 	call DoubleBattleStoreChoice
 	and a
 	ret
-.up
+.vertical
+	ld a, 2
+	jr .navigate
+.horizontal
+	ld a, 1
+.navigate
+	ld b, a
 	ld a, [wDoubleChoice]
 	cp DOUBLE_NO_BATTLER
 	jr z, .input
-	dec a
-	and DOUBLE_MOVE_COUNT - 1
-	ld [wDoubleChoice], a
-	jp .draw
-.down
-	ld a, [wDoubleChoice]
-	cp DOUBLE_NO_BATTLER
-	jr z, .input
-	inc a
-	and DOUBLE_MOVE_COUNT - 1
+	xor b
 	ld [wDoubleChoice], a
 	jp .draw
 .cancel
@@ -337,8 +358,157 @@ DoubleBattleChooseMove:
 	db "MOVE FOR:@"
 .struggle
 	db "▶ STRUGGLE@"
-.controls
-	db "A:SELECT  B:BACK@"
+
+; A = move slot, HL = cursor position in the two-column grid.
+DoubleBattleMoveGridCoord:
+	ld hl, .coords
+	call DoubleBattleGetTextPointer
+	ld h, d
+	ld l, e
+	ret
+.coords
+	dw wTileMap + 12 * SCREEN_WIDTH, wTileMap + 12 * SCREEN_WIDTH + 10
+	dw wTileMap + 14 * SCREEN_WIDTH, wTileMap + 14 * SCREEN_WIDTH + 10
+
+; Full name, current/max PP, type and power below the compact grid.
+DoubleBattleDrawMoveDetails:
+	ld a, [wDoubleChoice]
+	cp DOUBLE_NO_BATTLER
+	ld a, DOUBLE_MOVE_STRUGGLE
+	jr z, .read
+	ld a, [wDoubleChoice]
+	call DoubleBattleGetSelectedMove
+.read
+	push af
+	push af
+	call DoubleBattleGetMoveName
+	hlcoord 0, 15
+	call PlaceString
+	pop af
+	call DoubleBattleReadMove
+	hlcoord 13, 15
+	ld de, .pp
+	call PlaceString
+	ld a, [wDoubleChoice]
+	cp DOUBLE_NO_BATTLER
+	jr z, .noPP
+	call DoubleBattleGetPP
+	ld d, h
+	ld e, l
+	hlcoord 15, 15
+	lb bc, 1, 2
+	call PrintNumber
+	ld a, '/'
+	ld [hli], a
+	ld de, wDoubleMoveData + 5
+	lb bc, 1, 2
+	call PrintNumber
+	jr .type
+.noPP
+	hlcoord 15, 15
+	ld de, .unlimited
+	call PlaceString
+.type
+	ld a, [wDoubleMoveData + 3]
+	call DoubleBattleGetTypeLabel
+	hlcoord 0, 16
+	call PlaceString
+	hlcoord 10, 16
+	ld de, .power
+	call PlaceString
+	hlcoord 14, 16
+	ld de, wDoubleMoveData + 2
+	lb bc, 1, 3
+	call PrintNumber
+	pop af
+	ld de, .singleTarget
+	cp DOUBLE_MOVE_ROCK_SLIDE
+	jr nz, .checkAll
+	ld de, .bothFoes
+	jr .targetLabel
+.checkAll
+	cp DOUBLE_MOVE_EARTHQUAKE
+	jr nz, .targetLabel
+	ld de, .allOthers
+.targetLabel
+	hlcoord 0, 17
+	jp PlaceString
+.singleTarget
+	db "TARGET: ONE FOE@"
+.bothFoes
+	db "TARGET: BOTH FOES@"
+.allOthers
+	db "TARGET: ALL OTHERS@"
+.pp
+	db "PP@"
+.unlimited
+	db "--/--@"
+.power
+	db "PWR@"
+
+DoubleBattleCompactMovePointers:
+	dw .tackle, .quick, .rock, .quake, .thunder, .vine, .ember, .water
+	dw .swift, .body, .razor, .bubble, .scratch, .struggle, .gust
+.tackle: db "TACKLE@"
+.quick: db "QUICK ATK@"
+.rock: db "ROCKSLIDE@"
+.quake: db "QUAKE@"
+.thunder: db "THNDRBOLT@"
+.vine: db "VINE WHIP@"
+.ember: db "EMBER@"
+.water: db "WATER GUN@"
+.swift: db "SWIFT@"
+.body: db "BODY SLAM@"
+.razor: db "RAZR LEAF@"
+.bubble: db "BUBBLE BM@"
+.scratch: db "SCRATCH@"
+.struggle: db "STRUGGLE@"
+.gust: db "GUST@"
+
+DoubleBattleGetTypeLabel:
+	ld b, a
+	ld hl, .types
+.loop
+	ld a, [hli]
+	cp $ff
+	jr z, .unknown
+	cp b
+	jr z, .found
+	inc hl
+	inc hl
+	jr .loop
+.found
+	ld e, [hl]
+	inc hl
+	ld d, [hl]
+	ret
+.unknown
+	ld de, .other
+	ret
+.types
+	db NORMAL
+	dw .normal
+	db GROUND
+	dw .ground
+	db ROCK
+	dw .rock
+	db FIRE
+	dw .fire
+	db WATER
+	dw .water
+	db GRASS
+	dw .grass
+	db ELECTRIC
+	dw .electric
+	db $ff
+.normal: db "NORMAL@"
+.ground: db "GROUND@"
+.rock: db "ROCK@"
+.fire: db "FIRE@"
+.water: db "WATER@"
+.grass: db "GRASS@"
+.electric: db "ELECTRIC@"
+.other: db "OTHER@"
 
 ; A = spread move descriptor. Show all affected slots before committing.
 DoubleBattleConfirmSpread:
@@ -353,9 +523,6 @@ DoubleBattleConfirmSpread:
 	jr nz, .prompt
 	ld de, .others
 .prompt
-	call PlaceString
-	hlcoord 0, 17
-	ld de, .controls
 	call PlaceString
 .input
 	call DoubleBattleWaitInput
@@ -374,8 +541,6 @@ DoubleBattleConfirmSpread:
 	db "TARGETS BOTH FOES@"
 .others
 	db "TARGETS ALL OTHERS@"
-.controls
-	db "A:OK  B:BACK@"
 
 DoubleBattleChooseTarget:
 	ld a, 2
@@ -394,9 +559,6 @@ DoubleBattleChooseTarget:
 	ld a, [wDoubleTarget]
 	call DoubleBattleGetName
 	hlcoord 2, 14
-	call PlaceString
-	hlcoord 0, 17
-	ld de, .controls
 	call PlaceString
 .input
 	call DoubleBattleWaitInput
@@ -424,8 +586,6 @@ DoubleBattleChooseTarget:
 	ret
 .prompt
 	db "CHOOSE A FOE@"
-.controls
-	db "A:OK  B:BACK@"
 
 DoubleBattleShowAction:
 	call DoubleBattleMarkActor
@@ -460,9 +620,6 @@ DoubleBattleShowAction:
 	ld de, .miss
 	call PlaceString
 .continue
-	hlcoord 0, 17
-	ld de, .controls
-	call PlaceString
 	jp DoubleBattleWaitContinue
 .entered
 	db "ENTERED BATTLE!@"
@@ -472,21 +629,14 @@ DoubleBattleShowAction:
 	db "A TARGET WAS MISSED!@"
 .used
 	db "USED@"
-.controls
-	db "A:NEXT  B:QUIT@"
 
 DoubleBattleShowReplacement:
 	hlcoord 0, 12
 	ld de, .message
 	call PlaceString
-	hlcoord 0, 17
-	ld de, .controls
-	call PlaceString
 	jp DoubleBattleWaitContinue
 .message
 	db "RESERVES SENT OUT!@"
-.controls
-	db "A:NEXT  B:QUIT@"
 
 DoubleBattleShowResult:
 	ld a, [wDoubleResult]
@@ -500,9 +650,6 @@ DoubleBattleShowResult:
 .print
 	hlcoord 2, 12
 	call PlaceString
-	hlcoord 0, 17
-	ld de, .exit
-	call PlaceString
 	jp DoubleBattleWaitContinue
 .win
 	db "PLAYER WINS!@"
@@ -510,8 +657,6 @@ DoubleBattleShowResult:
 	db "FOE WINS!@"
 .draw
 	db "DRAW!@"
-.exit
-	db "A/B:EXIT@"
 
 DoubleBattleWaitContinue:
 	call DoubleBattleWaitInput

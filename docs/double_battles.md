@@ -1,4 +1,4 @@
-# Double battles: experimental phase 5
+# Double battles: experimental phase 6
 
 The four-active-battler debug arena is separate from the single-battle core
 and does not change the save format. It reuses the uploaded party icons.
@@ -19,13 +19,16 @@ The isolated Lv30 test teams now have six members each:
 | Foe | Charmander, Squirtle | Pidgey, Sandshrew, Vulpix, Rattata |
 
 Use the D-pad and A to select **FIGHT** or **POKéMON** for each living
-battler. Pokémon opens the four-position reserve list under the active
-field. Up/Down moves the cursor (wrapping); A confirms, B returns. Living
-reserves show their current/max HP; fainted and already claimed reserves
-are marked FNT and QUEUED. Two active mons may select different reserves
+battler. Pokémon opens a full-screen two-column team view with all six icons,
+levels, current/max HP, gauges and availability. The D-pad selects one of
+the four reserve cards (wrapping); A confirms, B returns. Fainted and
+already claimed reserves are marked FNT and QUEUED. Two active mons may select different reserves
 in the same turn, but cannot claim the same one.
 
-Fight opens four moves and PP; Left/Right selects a living opposing
+Fight opens a two-by-two move grid with a highlighted selection and full
+move name, current/max PP, type, power and targeting below. Persistent A/B
+legends have been removed to free up space. Long grid labels are
+shortened to fit. Use the D-pad to select a move, then Left/Right selects a living opposing
 target for single-target moves. A filled field pointer identifies the
 acting battler; open pointers identify selected targets. Spread moves
 preview their living targets and require A to confirm (B to cancel).
@@ -41,14 +44,22 @@ the remaining active mon continues alone.
 
 ## Implemented
 
+- Diagonal field arrangement: two opposing HUDs at upper left with icons
+  at upper right; two player HUDs at lower right with icons at lower left.
+  Original coloured ground tiles and a dividing line separate the arena
+  from the command area.
 - Compact four-battler HUD with a species name, fixed fixture level, numeric
   HP, a 40-pixel gauge, and a FNT marker if fainted. Each gauge uses the
   game's existing green/yellow/red palettes through independent static map
   regions in bank 2. Green is above half, yellow above a fifth, and red at
   or below a fifth of the displayed gauge. Ratio calculation supports
   16-bit HP and displays at least a pixel for a living mon.
-- Distinct command panel, field actor pointer, and single-target or spread
-  target previews. Icons retain their 16x16 frame animations. No shared
+- Distinct highlighted command and two-column move panels, field actor
+  pointer, and single-target or spread target previews. The command panel
+  shows the current turn number. A full-screen team
+  card grid displays all six members and returns to the diagonal field.
+  HP gauges animate independently in two-pixel steps after damage; a
+  fainted icon disappears when its displayed gauge reaches zero. Icons retain their 16x16 frame animations. No shared
   single-battle HP globals are written by the HUD.
 
 - Independent HP, Speed, Attack, Defense, Special, types, moves and PP.
@@ -88,17 +99,18 @@ battles or trainer integration. No changes to `engine/battle/core.asm`.
 ## Source layout
 
 - `constants/double_battle_constants.asm`: record and move descriptor offsets
-- `ram/double_battle_state.asm`: 161-byte transient arena state inside the existing
+- `ram/double_battle_state.asm`: 174-byte transient arena state inside the existing
   180-byte WRAM union (four active records, one staging buffer and scratch)
 - `engine/battle/double_battle_roster.asm`: bank-3 reserve storage and safe
   record staging, 192 bytes at $D000-$D0BF; no save-layout increase
 - `engine/battle/double_battle.asm`: action selection and resolution
 - `engine/battle/double_battle_data.asm`: isolated roster and move ID mapping
 - `engine/battle/double_battle_switch.asm`: switch queue, roster exchange and forced replacements
-- `engine/battle/double_battle_party_ui.asm`: selectable four-reserve panel
+- `engine/battle/double_battle_party_ui.asm`: full-screen six-card party view
 - `engine/battle/double_battle_damage.asm`: stat-based damage and type effects
 - `engine/battle/double_battle_ui.asm`: commands, targeting and icon rendering
-- `engine/battle/double_battle_hud.asm`: independent gauges, palette regions, levels and field pointers
+- `engine/battle/double_battle_hud.asm`: independent gauges, palette regions, levels, platforms and field pointers
+- `engine/battle/double_battle_hud_anim.asm`: simultaneous gauge animation
 
 The debug engine is in ROM bank $2F alongside the custom icon loader.
 The existing -d linker treats bank-1 addresses as WRAM0, so the 192-byte
@@ -120,7 +132,8 @@ and scripted command-button navigation. It
 checks PP initialization/exhaustion, per-target damage, immunity, miss
 behavior, dynamic species labels, icon reloads, animation, target preview
 confirmation/cancellation, simultaneous switch claims, forced replacement
-choices, bank-1/3 isolation, gauge tile positions and palette map regions.
+choices, bank-1/3 isolation, gauge tile positions, palette map regions,
+party card geometry and visibility, gauge interpolation and move grid navigation.
 The harness additionally links with the arena union placed in the banked
 WRAM address range using rgblink -d and exercises reserve transfers there.
 Game palette/VRAM transfer services are stubbed; actual hardware colours
@@ -132,8 +145,8 @@ Full game compilation and emulator testing remain necessary.
 
 1. Real player/enemy party adapters, persistent per-mon state and relocation
    of the remaining active/scratch state out of the legacy union.
-2. Full Bag/Run command handling, real status conditions, smoother gauge
-   updates, action feedback/animations and intelligent AI.
+2. Full Bag/Run command handling, real status conditions, further action
+   feedback/animations and intelligent AI.
 3. Complete move-target metadata and effects (including Protect, self/ally
    targets, stat stages, status, criticals, recoil and residual damage).
 4. Explicit trainer and wild double-battle entry, safe return to the

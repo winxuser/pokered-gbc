@@ -16,6 +16,7 @@ IF CUSTOM_PARTY_ICONS
 	call LoadFontTilePatterns
 	call LoadTextBoxTilePatterns
 	call LoadHpBarAndStatusTilePatterns
+	call DoubleBattleLoadArenaTiles
 	ld b, SET_PAL_GENERIC
 	call RunPaletteCommand
 	farcall ClearSpritePaletteMap
@@ -75,11 +76,18 @@ IF CUSTOM_PARTY_ICONS
 	cp DOUBLE_NO_BATTLER
 	jr z, .round
 	ld [wDoubleActor], a
+	call DoubleBattleSnapshotGauges
 	call DoubleBattleResolveMove
 	ld a, [wDoubleMove]
 	cp DOUBLE_ACTION_SWITCH
-	call z, DoubleBattleLoadIcons
+	jr nz, .animate
+	call DoubleBattleLoadIcons
+	jr .drawAction
+.animate
+	call DoubleBattlePrepareGaugeAnimation
+.drawAction
 	call DoubleBattleDrawField
+	call DoubleBattleAnimateGauges
 	call DoubleBattleShowAction
 	jp c, .exit
 	call DoubleBattleGetResult

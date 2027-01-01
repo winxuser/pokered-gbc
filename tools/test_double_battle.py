@@ -359,14 +359,14 @@ cpu=setup_commands()
 input_script(cpu,[128,1,1]) # Pokémon, open reserve list, confirm first
 assert cpu.record(0)[7:9]==bytes([15,4]) and not cpu.f&C
 cpu.set('wDoubleActor',1)
-input_script(cpu,[128,1,1,128,1]) # first reserve blocked, choose second
+input_script(cpu,[128,1,1,16,1]) # first reserve blocked, choose right card
 assert not cpu.f&C and cpu.record(1)[7:9]==bytes([15,6])
 cpu.set('wDoubleActor',0)
 cpu.run('DoubleBattleResolveMove')
 cpu.run('DoubleBattleLoadIcons')
 assert list(cpu.mem[0xc4a0:0xc4a4])==[74,1,4,7]
 cpu=setup_commands()
-input_script(cpu,[1,2,128,1,2,128,1,64,1]) # back from moves, back from party, wrap to last
+input_script(cpu,[1,2,128,1,2,128,1,64,16,1]) # back from moves/party, select bottom-right
 assert not cpu.f&C and cpu.record(0)[7:9]==bytes([15,10])
 cpu=setup_commands()
 input_script(cpu,[1,1,16,1]) # Fight, move, right target, confirm
@@ -377,7 +377,7 @@ cpu=setup_commands()
 for j in (0,1,2):
  cpu.mem[p+j*24+1:p+j*24+3]=bytes(2)
 # choose last healthy reserve for left, second reserve for right
-keys=[64,1,128,1]
+keys=[64,16,1,16,1]
 cpu.mem[0xc481]=0;cpu.mem[0xc482:0xc482+len(keys)]=bytes(keys)
 assert cpu.run('DoubleBattleReplaceFaintedInteractive')==3
 assert not cpu.f&C and cpu.mem[0xc481]==len(keys)
@@ -427,7 +427,7 @@ for slot,hp in enumerate([70,38,14,0]):
 cpu.run('DoubleBattleDrawField')
 tilemap=0xc200
 palette_map=0xd200
-coords=[(1,9),(11,9),(1,4),(11,4)]
+coords=[(11,6),(11,9),(1,2),(1,5)]
 pixels=[40,20,7,0]
 palettes=[2,3,4,4]
 for (x,y),value,palette in zip(coords,pixels,palettes):
@@ -439,18 +439,23 @@ for (x,y),value,palette in zip(coords,pixels,palettes):
  assert cpu.mem[tilemap+offset-1]==0x7f and cpu.mem[tilemap+offset+8]==0x7f
 assert cpu.mem[0xd702]==3 and cpu.mem[0xff70]==0
 assert list(cpu.mem[tilemap+10*20:tilemap+11*20])==[0x7a]*20
+# Original battlefield platforms sit behind the two icon rows.
+for x,y,pal in [(12,1,5),(16,3,5),(1,6,6),(5,8,6)]:
+ offset=y*20+x
+ assert list(cpu.mem[tilemap+offset:tilemap+offset+4])==[0x50,0x51,0x52,0x53]
+ assert list(cpu.mem[palette_map+offset:palette_map+offset+4])==[pal]*4
 # The fixed level text fits beside the numeric HP without crossing columns.
-for x,y in [(0,1),(10,1),(0,6),(10,6)]:
+for x,y in [(0,1),(0,4),(10,5),(10,8)]:
  assert list(cpu.mem[tilemap+y*20+x:tilemap+y*20+x+3])==[0x8b,0xf9,0xf6]
  assert cpu.mem[tilemap+y*20+x+6]==0xf3 # '/' charmap
 # Fainted opponent's text occupies its absent icon's row.
-assert list(cpu.mem[tilemap+2*20+13:tilemap+2*20+16])==[0x85,0x8d,0x93]
+assert list(cpu.mem[tilemap+2*20+17:tilemap+2*20+20])==[0x85,0x8d,0x93]
 # Draw marker for the actor and one selected target; fainted target won't
 # be selected by the menu, but the marker routine itself just draws a slot.
 cpu.set('wDoubleActor',0)
 cpu.set('wDoubleTarget',2)
 cpu.run('DoubleBattleMarkTarget')
-marker=[tilemap+7*20+1,tilemap+7*20+11,tilemap+2*20+1,tilemap+2*20+11]
+marker=[tilemap+5*20+1,tilemap+7*20+5,tilemap+12,tilemap+2*20+16]
 assert [cpu.mem[m] for m in marker]==[0xed,0x7f,0xec,0x7f]
 cpu.run('DoubleBattleMarkSpread',2)
 assert [cpu.mem[m] for m in marker]==[0xed,0x7f,0xec,0x7f]
@@ -466,9 +471,86 @@ input_script(cpu,[1,1,1])
 assert not cpu.f&C and cpu.mem[p+7]==2 and cpu.mem[p+8]==255
 cpu=setup_commands()
 cpu.mem[p+15]=3
-input_script(cpu,[1,1,2,128,1,1]) # cancel spread, choose a single-target move
+input_script(cpu,[1,1,2,16,1,1]) # cancel spread, choose a single-target move
 assert not cpu.f&C and cpu.mem[p+7]==1 and cpu.mem[p+8]==2
 print('PASS: spread confirmation and cancellation through the linked menu')
+
+# Inspect all six cards with actual linked draw routines, including OAM
+# coordinates, sprite palettes, gauge rows, available/queued/fainted tags.
+cpu=setup_commands()
+cpu.set('wDoubleActor',0)
+cpu.run('DoubleBattleQueueSwitch',4)
+cpu.set('wDoubleActor',1)
+m,offset=cpu.record_location(6)
+m[offset+1:offset+3]=bytes(2)
+cpu.run('DoubleBattleLoadPartyIcons')
+cpu.run('DoubleBattleDrawPartyView')
+assert list(cpu.mem[0xc4a0:0xc4a6])==[25,1,74,39,43,72]
+for i in range(6):
+ x=0x10 if i%2==0 else 0x60
+ y=0x20+0x28*(i//2)
+ oam=0xc100+i*16
+ assert list(cpu.mem[oam:oam+16:4])==[y,y,y+8,y+8]
+ assert list(cpu.mem[oam+1:oam+16:4])==[x,x+8,x,x+8]
+ assert list(cpu.mem[oam+3:oam+16:4])==[i]*4
+ g=tilemap+(5+5*(i//2))*20+1+10*(i%2)
+ assert cpu.mem[g]==0x71 and cpu.mem[g+7]==0x6d
+assert cpu.mem[tilemap+8*20+4:tilemap+8*20+10]==bytes([0x90,0x94,0x84,0x94,0x84,0x83]) # QUEUED
+assert cpu.mem[tilemap+8*20+14:tilemap+8*20+17]==bytes([0x85,0x8d,0x93]) # FNT
+cpu.run('DoubleBattleReturnToField')
+assert cpu.mem[symbols['wDoublePartyView']]==0
+assert list(cpu.mem[0xc100+4*16:0xc100+6*16:4])==[0]*8
+assert list(cpu.mem[0xc4a0:0xc4a4])==[25,1,4,7]
+# Party-only palette regions are cleared on the field.
+assert cpu.mem[palette_map+15*20+1]==0
+print('PASS: six coloured party cards, icon geometry, availability and field restoration')
+
+# Smooth simultaneous vertical-independent gauge drain. Snapshot is purely
+# cosmetic, and fainted icons remain visible until the visible gauge is 0.
+cpu=setup_commands()
+cpu.run('DoubleBattleSnapshotGauges')
+cpu.mem[p+1:p+3]=bytes(2)
+cpu.mem[p+24+1:p+24+3]=(38).to_bytes(2,'big')
+cpu.run('DoubleBattlePrepareGaugeAnimation')
+assert cpu.mem[symbols['wDoubleGaugeAnimating']]==1
+cpu.run('DoubleBattleDrawField')
+assert cpu.mem[0xc100]!=0
+assert cpu.mem[tilemap+6*20+13]==0x6b
+before=cpu.mem[0xc4b0]
+cpu.run('DoubleBattleAnimateGauges')
+assert cpu.mem[symbols['wDoubleGaugeAnimating']]==0
+assert cpu.mem[symbols['wDoubleGaugeOld']:symbols['wDoubleGaugeOld']+4]==bytes([0,20,40,40])
+assert cpu.mem[0xc4b0]-before==21
+assert cpu.hp(0)==0 and cpu.hp(1)==38 and cpu.mem[0xc100]==0
+assert cpu.mem[palette_map+6*20+11]==4 and cpu.mem[palette_map+9*20+11]==3
+print('PASS: simultaneous smooth HP bars, delayed faint hiding and unchanged real HP')
+
+# Selected row is highlighted and details show the correct canonical type.
+cpu=setup_commands()
+input_script(cpu,[1,1,1])
+# Selection has advanced to the target panel, so exercise detail routine
+# directly with the first move (Thunderbolt).
+cpu.set('wDoubleChoice',0)
+cpu.run('DoubleBattleDrawMoveDetails')
+assert list(cpu.mem[tilemap+16*20:tilemap+16*20+8])==[0x84,0x8b,0x84,0x82,0x93,0x91,0x88,0x82]
+assert list(cpu.mem[tilemap+16*20+10:tilemap+16*20+13])==[0x8f,0x96,0x91]
+print('PASS: move details use canonical move type and power record')
+
+# The grid must navigate spatially without spilling into its neighbouring
+# column. A direct B returns while preserving the selected cell for inspection.
+for keys,choice in [([2],0),([16,2],1),([128,2],2),([128,16,2],3),([32,64,2],3)]:
+    cpu=setup_commands()
+    cpu.mem[0xc481]=0
+    cpu.mem[0xc482:0xc482+len(keys)]=bytes(keys)
+    cpu.run('DoubleBattleChooseMove')
+    assert cpu.f&C and cpu.mem[symbols['wDoubleChoice']]==choice
+    cells=[tilemap+12*20,tilemap+12*20+10,tilemap+14*20,tilemap+14*20+10]
+    assert [cpu.mem[q] for q in cells]==[0xed if j==choice else 0x7f for j in range(4)]
+    off=cells[choice]-tilemap
+    assert cpu.mem[palette_map+off:palette_map+off+10]==bytes([7]*10)
+    assert cpu.mem[tilemap+15*20+17]==0xf3 # PP separator
+    assert cpu.mem[tilemap+17*20:tilemap+17*20+6]==bytes([0x93,0x80,0x91,0x86,0x84,0x93]) # TARGET
+print('PASS: two-column move grid navigation, selected-cell palette and PP detail row')
 
 # Verify both animation frames and independent sprite attributes in shadow OAM.
 cpu = CPU()
@@ -482,8 +564,8 @@ for frame in (0, 16):
         tile = 0x28 + i*4 + (0x40 if frame else 0)
         assert list(cpu.mem[base+2:base+16:4]) == list(range(tile, tile+4))
         assert list(cpu.mem[base+3:base+16:4]) == [i]*4
-        x = 0x28 if i%2 == 0 else 0x78
-        y = 0x48 if i < 2 else 0x20
+        x = (0x18 if i < 2 else 0x70) + (0x20 if i%2 else 0)
+        y = (0x38 if i < 2 else 0x10) + (0x10 if i%2 else 0)
         assert list(cpu.mem[base:base+16:4]) == [y,y,y+8,y+8]
         assert list(cpu.mem[base+1:base+16:4]) == [x,x+8,x,x+8]
 cpu.setmon(1, 0, 100, 0, 0)
@@ -504,6 +586,6 @@ cpu.set('wDoubleActor',1)
 cpu.run('DoubleBattleQueueSwitch',10)
 cpu.run('DoubleBattleResolveMove')
 assert cpu.record(1)[0]==72 and cpu.record(10)[0]==1
-assert cpu.mem[0xff70]==0 and cpu.bank3[0x400:0x4a1]==bytes(0xa1)
+assert cpu.mem[0xff70]==0 and cpu.bank3[0x400:0x4ae]==bytes(0xae)
 print('PASS: relocated bank-1 arena state and isolated bank-3 storage under rgblink -d')
 print("PASS: debug without custom icons and ordinary release harness link")

@@ -36,6 +36,13 @@ wDoubleBenchChoice:: db
 wDoubleBenchRow:: db
 wDoubleForced:: db
 wDoubleInteractive:: db
+wDoublePartyView:: db
+wDoublePartyRosterSlot:: db
+wDoubleGaugeOld:: ds DOUBLE_BATTLER_COUNT
+wDoubleGaugeNew:: ds DOUBLE_BATTLER_COUNT
+wDoubleGaugeAnimating:: db
+wDoubleGaugeSlot:: db
+wDoubleGaugeChanged:: db
 wDoubleBattleStateEnd::
 ASSERT wDoubleBattleStateEnd - wDoubleBattleState <= 180
 

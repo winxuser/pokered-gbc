@@ -1,6 +1,7 @@
 ; Four individual HUDs on the 20x18 screen. The field occupies rows 0-9,
-; row 10 divides it from commands. The original party icons stay on the
-; same sprite coordinates, while names/levels/HP are background tiles.
+; row 10 divides it from commands. The diagonal field has foe panels
+; at upper left, foe icons at upper right, player icons at lower left,
+; and player panels at lower right.
 
 DoubleBattleInitHUDPalettes:
 	; Generic palette command already initialized slots 0/1 and a static
@@ -13,6 +14,15 @@ DoubleBattleInitHUDPalettes:
 	farcall LoadSGBPalette
 	ld a, 2
 	ldh [rWBK], a
+	ld hl, DoubleBattlePlatformPalettes
+	ld de, W2_BgPaletteData + 5 * 8
+	ld b, 24
+.copy
+	ld a, [hli]
+	ld [de], a
+	inc de
+	dec b
+	jr nz, .copy
 	ld a, 1
 	ld [W2_ForceBGPUpdate], a
 	xor a
@@ -23,9 +33,12 @@ DoubleBattleDrawField:
 	ld a, 1
 	ldh [hAutoBGTransferEnabled], a
 	call ClearScreen
+	call DoubleBattleClearHUDPaletteMap
 	xor a
 	ld [wDoubleRenderSlot], a
 .loop
+	ld a, [wDoubleRenderSlot]
+	call DoubleBattleDrawPlatform
 	ld a, [wDoubleRenderSlot]
 	call DoubleBattleGetName
 	push de
@@ -54,13 +67,12 @@ DoubleBattleDrawField:
 	ld a, [wDoubleRenderSlot]
 	call DoubleBattleDrawGauge
 	ld a, [wDoubleRenderSlot]
-	call DoubleBattleIsAlive
+	call DoubleBattleDisplayAlive
 	jr nz, .next
 	; With no icon, use the sprite's row to indicate the fainted state.
 	ld a, [wDoubleRenderSlot]
-	call DoubleBattleNameCoord
-	ld bc, 2 * SCREEN_WIDTH + 3
-	add hl, bc
+	call DoubleBattleMarkerCoord
+	inc hl
 	ld de, .fainted
 	call PlaceString
 .next
@@ -92,24 +104,32 @@ DoubleBattleNameCoord:
 	ld l, a
 	ret
 .coords
-	dw wTileMap + 5 * SCREEN_WIDTH, wTileMap + 5 * SCREEN_WIDTH + 10
-	dw wTileMap, wTileMap + 10
+	dw wTileMap + 4 * SCREEN_WIDTH + 10, wTileMap + 7 * SCREEN_WIDTH + 10
+	dw wTileMap, wTileMap + 3 * SCREEN_WIDTH
 
-; A = active slot. Marker is two rows down, to the left of the icon.
+; A = active slot. Marker sits immediately to the left of its sprite.
 DoubleBattleMarkerCoord:
-	call DoubleBattleNameCoord
-	ld bc, 2 * SCREEN_WIDTH + 1
-	add hl, bc
+	add a
+	ld e, a
+	ld d, 0
+	ld hl, .coords
+	add hl, de
+	ld a, [hli]
+	ld h, [hl]
+	ld l, a
 	ret
+.coords
+	dw wTileMap + 5 * SCREEN_WIDTH + 1, wTileMap + 7 * SCREEN_WIDTH + 5
+	dw wTileMap + 12, wTileMap + 2 * SCREEN_WIDTH + 16
 
 DoubleBattleClearMarkers:
-	hlcoord 1, 2
+	hlcoord 12, 0
 	ld [hl], ' '
-	hlcoord 11, 2
+	hlcoord 16, 2
 	ld [hl], ' '
-	hlcoord 1, 7
+	hlcoord 1, 5
 	ld [hl], ' '
-	hlcoord 11, 7
+	hlcoord 5, 7
 	ld [hl], ' '
 	ret
 
@@ -248,18 +268,35 @@ DoubleBattleGaugePalette:
 ; loaded HP tile patterns, but don't touch its global wHPBarType.
 DoubleBattleDrawGauge:
 	push af
+	call DoubleBattleNameCoord
+	ld bc, 2 * SCREEN_WIDTH + 1
+	add hl, bc
+	pop af
+	push af
+	ld a, [wDoubleGaugeAnimating]
+	and a
+	jr z, .actual
+	pop af
+	push hl
+	call DoubleBattleOldGaugeValue
+	pop hl
+	jr DoubleBattleDrawGaugePixelsAt
+.actual
+	pop af
+; A = roster slot, HL = arbitrary tilemap destination (field or party).
+DoubleBattleDrawGaugeAt:
+	push hl
 	call DoubleBattleHPGaugePixels
+	pop hl
+; A = visible pixel count, HL = gauge position.
+DoubleBattleDrawGaugePixelsAt:
+	push hl
 	push af
 	call DoubleBattleGaugePalette
 	ld c, a
 	pop af
 	ld b, a
-	pop af
-	push bc
-	call DoubleBattleNameCoord
-	ld bc, 4 * SCREEN_WIDTH + 1
-	add hl, bc
-	pop bc
+	pop hl
 	push hl
 	push bc
 	ld a, $71 ; HP
@@ -303,3 +340,122 @@ DoubleBattleDrawGauge:
 	xor a
 	ldh [rWBK], a
 	ret
+
+; Reset static palette regions when moving between the field and team view.
+DoubleBattleClearHUDPaletteMap:
+	ld a, 2
+	ldh [rWBK], a
+	ld hl, W2_TilesetPaletteMap
+	ld bc, 20 * 18
+	ld d, 0
+.loop
+	ld a, d
+	ld [hli], a
+	dec bc
+	ld a, b
+	or c
+	jr nz, .loop
+	ld a, 3
+	ld [W2_StaticPaletteMapChanged], a
+	xor a
+	ldh [rWBK], a
+	ret
+
+; A custom 32x8 background platform, in four signed BG tiles (50-53).
+; The graphic is drawn directly in 2bpp, not taken from another game.
+DoubleBattleLoadArenaTiles:
+	ldh a, [rLCDC]
+	and LCDC_ON
+	push af
+	call nz, DisableLCD
+	xor a
+	ldh [rVBK], a
+	ld hl, DoubleBattleArenaTiles
+	ld de, $9500
+	ld bc, DoubleBattleArenaTilesEnd - DoubleBattleArenaTiles
+	call CopyData
+	pop af
+	call nz, EnableLCD
+	ret
+
+; A = active slot. A four-tile oval runs under the icon's feet.
+DoubleBattleDrawPlatform:
+	ld b, a
+	call DoubleBattleMarkerCoord
+	ld de, SCREEN_WIDTH
+	add hl, de
+	push hl
+	ld a, $50
+	ld c, 4
+.tiles
+	ld [hli], a
+	inc a
+	dec c
+	jr nz, .tiles
+	pop hl
+	ld de, W2_TilesetPaletteMap - wTileMap
+	add hl, de
+	ld a, 6 ; player blue-gray
+	bit 1, b
+	jr z, .palette
+	dec a ; foe muted green
+.palette
+	ld c, a
+	ld a, 2
+	ldh [rWBK], a
+	ld a, c
+	ld b, 4
+.attributes
+	ld [hli], a
+	dec b
+	jr nz, .attributes
+	xor a
+	ldh [rWBK], a
+	ret
+
+DoubleBattlePlatformPalettes:
+	; RGB555: white, muted pale, darker edge and dark accent.
+	dw $7fff, $6f7a, $570f, $2d49
+	dw $7fff, $7b59, $5e93, $350b
+	; Selected command/card: pale blue background and dark text.
+	dw $7b9c, $66d7, $45ce, $0c63
+
+DoubleBattleArenaTiles:
+	; Four 8x8 tiles, left-to-right. Colour 1 for fill, 2 for outline.
+	db $00,$00, $00,$00, $00,$00, $00,$00, $00,$03, $0f,$10, $0f,$00, $00,$03
+	db $00,$00, $00,$00, $00,$00, $00,$00, $00,$ff, $ff,$00, $ff,$00, $00,$ff
+	db $00,$00, $00,$00, $00,$00, $00,$00, $00,$ff, $ff,$00, $ff,$00, $00,$ff
+	db $00,$00, $00,$00, $00,$00, $00,$00, $00,$c0, $f0,$08, $f0,$00, $00,$c0
+DoubleBattleArenaTilesEnd:
+ASSERT DoubleBattleArenaTilesEnd - DoubleBattleArenaTiles == 4 * 16
+
+
+; A = palette, HL = tilemap position, B = horizontal span.
+; Only bank 2 is touched; callers always enter/leave bank 1.
+DoubleBattleColorSceneSpan:
+	ld c, a
+	ld de, W2_TilesetPaletteMap - wTileMap
+	add hl, de
+	ld a, 2
+	ldh [rWBK], a
+	ld a, c
+.loop
+	ld [hli], a
+	dec b
+	jr nz, .loop
+	ld a, 3
+	ld [W2_StaticPaletteMapChanged], a
+	xor a
+	ldh [rWBK], a
+	ret
+
+; Clear the complete command panel's palette regions independently of
+; its tiles. Moving from a highlighted action to a list never leaks colour.
+DoubleBattleClearPanelPalettes:
+	hlcoord 0, 11
+	ld b, 7 * SCREEN_WIDTH
+	xor a
+	jp DoubleBattleColorSceneSpan
+
+
+INCLUDE "engine/battle/double_battle_hud_anim.asm"

@@ -40,6 +40,8 @@ DEF hJoyPressed EQU $ff82
 DEF rLCDC EQU $ff40
 DEF LCDC_ON EQU $80
 DEF rWBK EQU $ff70
+DEF rVBK EQU $ff4f
+DEF W2_BgPaletteData EQU $d000
 DEF W2_UseOBP1 EQU $d703
 DEF W2_ForceBGPUpdate EQU $d788
 DEF W2_TilesetPaletteMap EQU $d200
@@ -132,7 +134,10 @@ CopyData:
  ret
 DisableLCD: ret
 EnableLCD: ret
-DelayFrame: ret
+DelayFrame:
+ ld hl, $c4b0
+ inc [hl]
+ ret
 ; Scripted button presses for linked menu tests.
 Joypad:
  ld a, [$c481]
